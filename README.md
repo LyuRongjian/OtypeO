@@ -26,7 +26,7 @@
 
 - **外环 30 键**：26 个字母 + `!#`（符号页）、`Aa`（Shift）、`123`（数字页）、`⚙`（设置菜单）。
 - **适合智能穿戴设备**：环形键盘天然适配智能手表、智能手环等小屏触控设备，圆环布局能充分利用小屏空间；单指沿环滑动选择字母、抬手确认，候选字同样在内环滑动选择并抬手提交。
-- **中文拼音输入**：内置离线词典（49,203 条，含单字与 1–4 字词组），两遍查询（完整拼音优先、前缀补全其次），按词去重；每次最多取 120 个候选，内环每页显示 12 个，超过 12 个时自动分页（中心显示 `2/10 页`）。
+- **中文拼音输入**：内置离线词典（264,893 条，含单字与 1–4 字词组），两遍查询（完整拼音优先、前缀补全其次），按词去重；每次最多取 120 个候选，内环每页显示 12 个，超过 12 个时自动分页（中心显示 `2/10 页`）。
 - **光标跟随**：通过 `CursorAnchorInfo` 读取光标位置（取光标标记竖直中点），圆心放在**最后一个字之后约两个字宽**的位置（光标横坐标 + 2 × 字宽；优先取编辑框上报的合成字符宽度，否则由光标标记高度估算单字宽 ≈ 高度 × 0.75），避免圆环压住刚输入的文字；环形悬浮窗随之移动并在屏幕边缘自动钳制。
 - **不挤压、不遮挡下层 App**：环形键盘画在一个可获焦的 `TYPE_APPLICATION_OVERLAY` 悬浮窗中，框架 IME 窗口保持 1×1 不可见；App 布局完全不受 IME insets 影响。
 - **紧凑窗口式环形气泡（扇开式转盘）**：外环轨道半径取屏幕短边 19%（1080 宽屏约 205px）。字母环把选中项及左右各 2 个邻居在线圈上「扇开」到 0° / ±21° / ±41°，腾出的空间让**选中字母和左右紧邻两个字母同为大号气泡**（直径约 78px，三者恰好相切），±2 位置是同轨道的 66% 中号气泡（约 51px）；其余 25 个隐藏槽位压成小圆点，紧凑排满剩下的弧段（点距约 11.1°，比原来的 12° 更密）。摇杆角度与触摸滑动都按扇开后的实际视觉位置映射到槽位。符号/数字/菜单页与中文候选内环仍显示全部气泡（选中与左右邻居同样等大，其余渐缩）。切换时大泡平滑滑到新位置（170ms）。
@@ -124,18 +124,22 @@ RingController (纯 Kotlin 状态机: 页面、拼音缓冲、候选、设置)
 
 ## 离线词典
 
-`app/src/main/assets/dict.txt` 每行格式 `拼音\t词频\t词语`，按词频降序。由 `tools/build_dict.py` 生成，原始数据来自（均为 MIT 许可）：
+`app/src/main/assets/dict.txt` 每行格式 `拼音\t词频\t词语`，按词频降序。由 `tools/build_dict.py` 生成，数据来源（均为 MIT 许可）：
 
 - [mozillazg/pinyin-data](https://github.com/mozillazg/pinyin-data)（单字读音）
 - [mozillazg/phrase-pinyin-data](https://github.com/mozillazg/phrase-pinyin-data)（词组读音）
-- [fxsjy/jieba](https://github.com/fxsjy/jieba)（词频 `dict.txt`）
+- [fxsjy/jieba](https://github.com/fxsjy/jieba)（主词表与词频 `dict.txt`）
+- [pwxcoo/chinese-xinhua](https://github.com/pwxcoo/chinese-xinhua)（`ci.json` 补充词语）
+- [thunlp/THUOCL](https://github.com/thunlp/THUOCL)（领域词表与 DF 词频加权）
 
 重新生成：
 
 ```powershell
-# raw 目录需包含 char_pinyin.txt、phrase_pinyin.txt、jieba_dict.txt
+# raw 目录放入解压后的上游仓库或对应数据文件
 python tools\build_dict.py <raw_dir> app\src\main\assets\dict.txt
 ```
+
+脚本会自动识别常见的上游目录结构：`pinyin-data`、`phrase-pinyin-data`、`jieba`、`chinese-xinhua`、`THUOCL`。
 
 内置词典的第三方数据许可与署名详见 [NOTICE.md](NOTICE.md)。
 
@@ -155,7 +159,7 @@ app/src/main/java/com/otypeo/ime/
   GamepadInput.kt        手柄键码映射
   RingMath.kt            角度→槽位映射（含滞回）
   Prefs.kt               SharedPreferences 常量
-app/src/main/assets/dict.txt   离线词典（911 KiB）
+app/src/main/assets/dict.txt   离线词典（5.3 MiB）
 app/src/test/java/...          单元测试（RingController、GamepadKeyMapper 等）
 tools/build_dict.py            词典生成脚本
 docs/                          真机截图
