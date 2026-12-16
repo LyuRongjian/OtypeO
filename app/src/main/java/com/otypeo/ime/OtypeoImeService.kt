@@ -1,6 +1,10 @@
 package com.otypeo.ime
 
 import android.app.Dialog
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.content.SharedPreferences
 import android.graphics.Color
 import android.graphics.PixelFormat
@@ -48,19 +52,50 @@ class OtypeoImeService : InputMethodService() {
     private lateinit var prefs: SharedPreferences
     private val windowManager by lazy { getSystemService(WindowManager::class.java) }
 
+    /** Delay to ignore transient focus hand-offs before treating focus loss as real. */
+    private val focusLossCheck = Runnable {
+        val v = keyboard ?: return@Runnable
+        if (hostMode == HostMode.OVERLAY && v.parent != null && !v.hasWindowFocus()) {
+            hideRingKeyboard()
+        }
+    }
+
     private val prefsListener = SharedPreferences.OnSharedPreferenceChangeListener { _, _ ->
         applyPrefsToController()
+    }
+
+    private val systemUiReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action == null) return
+            if (hostMode == HostMode.OVERLAY && keyboard?.parent != null) {
+                hideRingKeyboard()
+            }
+        }
     }
 
     override fun onCreate() {
         super.onCreate()
         prefs = getSharedPreferences(Prefs.NAME, MODE_PRIVATE)
         prefs.registerOnSharedPreferenceChangeListener(prefsListener)
+        val uiFilter = IntentFilter().apply {
+            addAction(Intent.ACTION_CLOSE_SYSTEM_DIALOGS)
+            addAction(Intent.ACTION_SCREEN_OFF)
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            registerReceiver(systemUiReceiver, uiFilter, Context.RECEIVER_EXPORTED)
+        } else {
+            registerReceiver(systemUiReceiver, uiFilter)
+        }
         configureWindow()
         loadEngineAsync()
     }
 
     override fun onDestroy() {
+        mainHandler.removeCallbacks(focusLossCheck)
+        try {
+            unregisterReceiver(systemUiReceiver)
+        } catch (_: Throwable) {
+        }
         prefs.unregisterOnSharedPreferenceChangeListener(prefsListener)
         removeOverlay()
         super.onDestroy()
@@ -76,6 +111,15 @@ class OtypeoImeService : InputMethodService() {
         v.onSettingsChanged = { persistSettings() }
         v.onBackRequested = {
             requestHideSelf(0)
+        }
+        v.onOutsideTouch = {
+            if (hostMode == HostMode.OVERLAY) hideRingKeyboard()
+        }
+        v.onWindowFocus = { hasFocus ->
+            mainHandler.removeCallbacks(focusLossCheck)
+            if (!hasFocus && hostMode == HostMode.OVERLAY) {
+                mainHandler.postDelayed(focusLossCheck, 80L)
+            }
         }
 
         if (wantOverlay) {
@@ -259,6 +303,7 @@ class OtypeoImeService : InputMethodService() {
             side,
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+                WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH or
                 WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
                 WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
                 WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM,
@@ -293,6 +338,7 @@ class OtypeoImeService : InputMethodService() {
     }
 
     private fun removeOverlay() {
+        mainHandler.removeCallbacks(focusLossCheck)
         overlayParams = null
         val v = keyboard ?: return
         if (v.parent == null) return
@@ -301,6 +347,15 @@ class OtypeoImeService : InputMethodService() {
         } catch (t: Throwable) {
             Log.w(TAG, "Failed to remove ring overlay", t)
         }
+    }
+
+    /** Hides the ring when the screen focus leaves the keyboard/client (e.g. Home, app switch, lock). */
+    private fun hideRingKeyboard() {
+        mainHandler.removeCallbacks(focusLossCheck)
+        keyboard?.controller?.reset()
+        keyboard?.clearCursor()
+        removeOverlay()
+        requestHideSelf(0)
     }
 
     /**

@@ -113,6 +113,9 @@ class RingKeyboardView(context: Context) : View(context) {
     /** Asks the service to hide the keyboard (hardware BACK on the overlay). */
     var onBackRequested: (() -> Unit)? = null
 
+    /** Asks the service to hide the keyboard when a touch starts outside the overlay window. */
+    var onOutsideTouch: (() -> Unit)? = null
+
     // ------------------------------------------------------------------ public API
 
     fun setCursorOnScreen(x: Float, y: Float) {
@@ -286,6 +289,11 @@ class RingKeyboardView(context: Context) : View(context) {
         if (width == 0 || height == 0) return false
         updateGeometry()
         when (event.actionMasked) {
+            MotionEvent.ACTION_OUTSIDE -> {
+                onOutsideTouch?.invoke()
+                return false
+            }
+
             MotionEvent.ACTION_DOWN -> {
                 val x = event.x
                 val y = event.y
@@ -923,9 +931,9 @@ class RingKeyboardView(context: Context) : View(context) {
         val bigR = letterBigBubbleRadius()
         val smallR = bigR * WINDOW_NEIGHBOR2_FRAC
 
-        // Hidden slots: dots on the same orbit, packed into the remaining arc.
+        // Hidden slots: semi-transparent yellow dots on the same orbit, packed into the remaining arc.
         paint.style = Paint.Style.FILL
-        paint.color = 0x66FFFFFF
+        paint.color = withAlpha(COLOR_ACCENT, 0x66)
         val dotR = dp(2.4f)
         for (u in 3 until n - 2) {
             val a = Math.toRadians(baseAngle + offset[u])
