@@ -1,5 +1,5 @@
 <div align="center">
-  <img src="docs/logo.svg" width="120" alt="OtypeO logo" />
+  <img src="docs/ic_launcher.svg" width="120" alt="OtypeO app icon" />
   <h1>OtypeO</h1>
   <hr />
   <p><strong>在 Android 上打字，用手柄和圆环一样顺手。</strong></p>

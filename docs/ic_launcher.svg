@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="108" height="108" viewBox="0 0 108 108" role="img" aria-label="OtypeO app icon">
+  <path fill="#10131C" d="M24,4h60a20,20 0 0 1 20,20v60a20,20 0 0 1 -20,20h-60a20,20 0 0 1 -20,-20v-60a20,20 0 0 1 20,-20z"/>
+  <circle cx="54" cy="54" r="34" fill="none" stroke="#FFC857" stroke-width="6"/>
+  <circle cx="54" cy="54" r="17" fill="none" stroke="#4DD0E1" stroke-width="4"/>
+  <circle cx="54" cy="54" r="5" fill="#FFC857"/>
+</svg>
