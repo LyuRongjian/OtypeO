@@ -62,6 +62,16 @@ class RingKeyboardView(context: Context) : View(context) {
     private var bounceIndex = -1
     private val bounceDuration = 150L
 
+    // Selection morph animation: the oversized bubble glides to the new slot,
+    // the old one shrinks back. Tracked separately for the outer and inner ring.
+    private var outerMorphFrom = 0
+    private var outerMorphTo = -1
+    private var outerMorphStart = 0L
+    private var innerMorphFrom = 0
+    private var innerMorphTo = -1
+    private var innerMorphStart = 0L
+    private val morphDuration = 170L
+
     private var downHit: Hit? = null
     private var prevHatAngle = -1f
 
@@ -107,7 +117,7 @@ class RingKeyboardView(context: Context) : View(context) {
     /** Region of the screen where touches belong to the keyboard (the ring only). */
     fun touchableRect(): RectF {
         if (width > 0 && height > 0) updateGeometry()
-        val r = outerR + dp(34f)
+        val r = outerR + dp(RING_EXTENT_DP)
         return RectF(cx - r, cy - r, cx + r, cy + r)
     }
 
@@ -286,27 +296,40 @@ class RingKeyboardView(context: Context) : View(context) {
     }
 
     private fun hitTest(px: Float, py: Float): Hit? {
+        val minTouchR = dp(11f)
         if (controller.innerVisible) {
             val cands = controller.candidates
             val n = cands.size
-            val ir = innerBubbleRadius()
-            for (i in 0 until n) {
-                val a = Math.toRadians(-90.0 + i * 360.0 / n)
-                val x = cx + innerR * cos(a).toFloat()
-                val y = cy + innerR * sin(a).toFloat()
-                val hit = Hit(true, i, x, y, ir)
-                if (hit.contains(px, py)) return hit
+            if (n > 0) {
+                val base = innerBaseBubbleRadius()
+                for (i in 0 until n) {
+                    val a = Math.toRadians(-90.0 + i * 360.0 / n)
+                    val x = cx + innerR * cos(a).toFloat()
+                    val y = cy + innerR * sin(a).toFloat()
+                    val scale = sizeFactor(
+                        slotDistance(i, controller.innerIndex, n),
+                        INNER_MAX_SCALE, INNER_MIN_FRAC, INNER_TAU,
+                    )
+                    val hit = Hit(true, i, x, y, max(base * scale, minTouchR))
+                    if (hit.contains(px, py)) return hit
+                }
             }
         }
         val items = controller.items
         val n = items.size
-        val or = outerBubbleRadius(n)
-        for (i in 0 until n) {
-            val a = Math.toRadians(-90.0 + i * 360.0 / n)
-            val x = cx + outerR * cos(a).toFloat()
-            val y = cy + outerR * sin(a).toFloat()
-            val hit = Hit(false, i, x, y, or)
-            if (hit.contains(px, py)) return hit
+        if (n > 0) {
+            val base = outerBaseBubbleRadius(n)
+            for (i in 0 until n) {
+                val a = Math.toRadians(-90.0 + i * 360.0 / n)
+                val x = cx + outerR * cos(a).toFloat()
+                val y = cy + outerR * sin(a).toFloat()
+                val scale = sizeFactor(
+                    slotDistance(i, controller.outerIndex, n),
+                    OUTER_MAX_SCALE, OUTER_MIN_FRAC, OUTER_TAU,
+                )
+                val hit = Hit(false, i, x, y, max(base * scale, minTouchR))
+                if (hit.contains(px, py)) return hit
+            }
         }
         return null
     }
@@ -367,9 +390,9 @@ class RingKeyboardView(context: Context) : View(context) {
         // because in overlay mode the window is only a square around the ring.
         val metrics = resources.displayMetrics
         val unit = min(metrics.widthPixels, metrics.heightPixels).toFloat()
-        outerR = min(unit * 0.335f, dp(200f))
-        innerR = outerR * 0.56f
-        centerR = innerR - innerBubbleRadius() - dp(5f)
+        outerR = outerRingRadiusPx(unit, density)
+        innerR = outerR * INNER_RATIO
+        centerR = innerR - innerBaseBubbleRadius() * INNER_MAX_SCALE - dp(2.5f)
 
         getLocationOnScreen(loc)
         var px: Float
@@ -381,7 +404,7 @@ class RingKeyboardView(context: Context) : View(context) {
             px = cursorScreenX - loc[0]
             py = cursorScreenY - loc[1]
         }
-        val maxR = outerR + dp(34f)
+        val maxR = outerR + dp(RING_EXTENT_DP)
         val pad = dp(4f)
         val minX = maxR + pad
         val maxX = w - maxR - pad
@@ -391,15 +414,57 @@ class RingKeyboardView(context: Context) : View(context) {
         cy = if (maxY >= minY) py.coerceIn(minY, maxY) else h / 2f
     }
 
-    private fun outerBubbleRadius(n: Int): Float {
-        if (n <= 0) return dp(12f)
+    /** Largest (selected) bubble radius on the outer ring; all others taper down from it. */
+    private fun outerBaseBubbleRadius(n: Int): Float {
+        if (n <= 0) return dp(10f)
         val spacing = (2.0 * Math.PI * outerR / n).toFloat()
-        return min(spacing * 0.46f, dp(30f))
+        return min(spacing * 0.46f, dp(OUTER_BASE_MAX_DP))
     }
 
-    private fun innerBubbleRadius(): Float {
+    private fun innerBaseBubbleRadius(): Float {
         val spacing = (2.0 * Math.PI * innerR / ChineseEngine.DEFAULT_LIMIT).toFloat()
-        return min(spacing * 0.46f, dp(18f))
+        return min(spacing * 0.46f, dp(INNER_BASE_MAX_DP))
+    }
+
+    /** Circular slot distance between [a] and [b] on a ring with [n] slots. */
+    private fun slotDistance(a: Int, b: Int, n: Int): Int {
+        if (n <= 0) return 0
+        val d = abs(a - b) % n
+        return min(d, n - d)
+    }
+
+    /**
+     * Bubble size factor for a slot [dist] steps away from the selected slot,
+     * Bubble-Shooter style: the selected one is full size ([maxScale]) and every
+     * bubble behind it shrinks geometrically, never below [minFrac] * maxScale.
+     */
+    private fun sizeFactor(dist: Int, maxScale: Float, minFrac: Float, tau: Float): Float {
+        val f = minFrac + (1f - minFrac) * kotlin.math.exp(-dist / tau).toFloat()
+        return maxScale * f
+    }
+
+    private fun currentSize(
+        index: Int,
+        n: Int,
+        selected: Int,
+        from: Int,
+        to: Int,
+        t: Float,
+        maxScale: Float,
+        minFrac: Float,
+        tau: Float,
+    ): Float {
+        val fFrom = sizeFactor(slotDistance(index, from, n), maxScale, minFrac, tau)
+        val fTo = sizeFactor(slotDistance(index, to, n), maxScale, minFrac, tau)
+        return fFrom + (fTo - fFrom) * t
+    }
+
+    /** Eased 0..1 progress of a selection-morph animation starting at [start]. */
+    private fun animProgress(now: Long, start: Long): Float {
+        if (start <= 0L) return 1f
+        val p = ((now - start).toFloat() / morphDuration).coerceIn(0f, 1f)
+        val inv = 1f - p
+        return 1f - inv * inv * inv
     }
 
     // ------------------------------------------------------------------ drawing
@@ -418,20 +483,20 @@ class RingKeyboardView(context: Context) : View(context) {
         }
 
         drawBackdrop(canvas)
-        drawOuterRing(canvas, bounce)
-        drawInnerRing(canvas, bounce)
+        var animating = drawOuterRing(canvas, bounce, now)
+        animating = drawInnerRing(canvas, bounce, now) || animating
         drawCenter(canvas)
 
-        if (bounce > 0f) postInvalidateOnAnimation()
+        if (bounce > 0f || animating) postInvalidateOnAnimation()
     }
 
     private fun drawBackdrop(canvas: Canvas) {
-        val haloR = outerR + dp(56f)
+        val haloR = outerR + dp(46f)
         paint.style = Paint.Style.FILL
         paint.shader = RadialGradient(
             cx, cy, haloR,
             intArrayOf(0xA60A0D16.toInt(), 0x590A0D16.toInt(), 0x000A0D16),
-            floatArrayOf(0.60f, 0.86f, 1f),
+            floatArrayOf(0.62f, 0.88f, 1f),
             Shader.TileMode.CLAMP,
         )
         canvas.drawCircle(cx, cy, haloR, paint)
@@ -439,7 +504,7 @@ class RingKeyboardView(context: Context) : View(context) {
 
         // Slightly darker band behind the outer bubbles for contrast.
         paint.style = Paint.Style.STROKE
-        paint.strokeWidth = dp(64f)
+        paint.strokeWidth = dp(44f)
         paint.color = 0x380A0D16
         canvas.drawCircle(cx, cy, outerR, paint)
 
@@ -450,63 +515,117 @@ class RingKeyboardView(context: Context) : View(context) {
         canvas.drawCircle(cx, cy, outerR, paint)
     }
 
-    private fun drawOuterRing(canvas: Canvas, bounce: Float) {
+    /** Draws the outer ring; returns true while the selection morph is still running. */
+    private fun drawOuterRing(canvas: Canvas, bounce: Float, now: Long): Boolean {
         val items = controller.items
         val n = items.size
-        if (n == 0) return
+        if (n == 0) return false
+
+        val sel = controller.outerIndex
+        if (sel != outerMorphTo) {
+            outerMorphFrom = if (outerMorphTo < 0) sel else outerMorphTo
+            outerMorphTo = sel
+            outerMorphStart = now
+        }
+        val t = animProgress(now, outerMorphStart)
+        val animating = t < 1f
+
         val step = 360.0 / n
-        val br = outerBubbleRadius(n)
+        val base = outerBaseBubbleRadius(n)
         val shiftActive = controller.page == Page.LETTERS && controller.shift
 
-        for (i in 0 until n) {
-            val a = Math.toRadians(-90.0 + i * step)
-            val x = cx + outerR * cos(a).toFloat()
-            val y = cy + outerR * sin(a).toFloat()
-            val item = items[i]
-            val selected = i == controller.outerIndex
-            val b = if (!bounceInner && bounceIndex == i) bounce else 0f
+        // Draw every bubble except the selected one first, then the selected
+        // bubble on top so the big one always overlaps its smaller neighbours cleanly.
+        for (pass in 0 until 2) {
+            for (i in 0 until n) {
+                val selected = i == sel
+                if ((pass == 0) == selected) continue
+                val a = Math.toRadians(-90.0 + i * step)
+                val x = cx + outerR * cos(a).toFloat()
+                val y = cy + outerR * sin(a).toFloat()
+                val item = items[i]
+                val b = if (!bounceInner && bounceIndex == i) bounce else 0f
+                val scale = if (selected) {
+                    OUTER_MAX_SCALE
+                } else {
+                    currentSize(
+                        i, n, sel, outerMorphFrom, outerMorphTo, t,
+                        OUTER_MAX_SCALE, OUTER_MIN_FRAC, OUTER_TAU,
+                    )
+                }
+                val radius = base * scale
+                val dim = (0.52f + 0.48f * (scale / OUTER_MAX_SCALE)).coerceIn(0.52f, 1f)
 
-            var fill = if (item.functionKey) COLOR_FUNC else COLOR_PANEL
-            var textColor = if (item.functionKey) COLOR_FUNC_TEXT else COLOR_TEXT
-            if (item.action == RingAction.SHIFT && shiftActive && !selected) {
-                fill = COLOR_SHIFT_ON
-                textColor = COLOR_ACCENT
+                var fill = if (item.functionKey) COLOR_FUNC else COLOR_PANEL
+                var textColor = if (item.functionKey) COLOR_FUNC_TEXT else COLOR_TEXT
+                if (item.action == RingAction.SHIFT && shiftActive && !selected) {
+                    fill = COLOR_SHIFT_ON
+                    textColor = COLOR_ACCENT
+                }
+                drawBubble(
+                    canvas = canvas, x = x, y = y, radius = radius, label = item.label,
+                    selected = selected, bounce = b,
+                    fill = fill, selectedFill = if (item.functionKey) COLOR_ACCENT_FUNC else COLOR_ACCENT,
+                    textColor = textColor, selectedTextColor = COLOR_DARK,
+                    alpha = if (selected) 1f else dim,
+                )
             }
-            drawBubble(
-                canvas = canvas, x = x, y = y, radius = br, label = item.label,
-                selected = selected, bounce = b,
-                fill = fill, selectedFill = if (item.functionKey) COLOR_ACCENT_FUNC else COLOR_ACCENT,
-                textColor = textColor, selectedTextColor = COLOR_DARK,
-            )
         }
+        return animating
     }
 
-    private fun drawInnerRing(canvas: Canvas, bounce: Float) {
-        if (!controller.innerVisible) return
+    /** Draws the inner candidate ring; returns true while its selection morph is running. */
+    private fun drawInnerRing(canvas: Canvas, bounce: Float, now: Long): Boolean {
+        if (!controller.innerVisible) return false
         val cands = controller.candidates
         val n = cands.size
-        if (n == 0) return
+        if (n == 0) return false
+
+        val sel = controller.innerIndex
+        if (sel != innerMorphTo) {
+            innerMorphFrom = if (innerMorphTo < 0) sel else innerMorphTo
+            innerMorphTo = sel
+            innerMorphStart = now
+        }
+        val t = animProgress(now, innerMorphStart)
+        val animating = t < 1f
+
         val step = 360.0 / n
-        val br = innerBubbleRadius()
+        val base = innerBaseBubbleRadius()
 
         paint.style = Paint.Style.STROKE
         paint.strokeWidth = dp(1.5f)
         paint.color = 0x404DD0E1
         canvas.drawCircle(cx, cy, innerR, paint)
 
-        for (i in 0 until n) {
-            val a = Math.toRadians(-90.0 + i * step)
-            val x = cx + innerR * cos(a).toFloat()
-            val y = cy + innerR * sin(a).toFloat()
-            val selected = i == controller.innerIndex
-            val b = if (bounceInner && bounceIndex == i) bounce else 0f
-            drawBubble(
-                canvas = canvas, x = x, y = y, radius = br, label = cands[i],
-                selected = selected, bounce = b,
-                fill = COLOR_CANDIDATE, selectedFill = COLOR_CYAN,
-                textColor = COLOR_TEXT, selectedTextColor = COLOR_DARK,
-            )
+        for (pass in 0 until 2) {
+            for (i in 0 until n) {
+                val selected = i == sel
+                if ((pass == 0) == selected) continue
+                val a = Math.toRadians(-90.0 + i * step)
+                val x = cx + innerR * cos(a).toFloat()
+                val y = cy + innerR * sin(a).toFloat()
+                val b = if (bounceInner && bounceIndex == i) bounce else 0f
+                val scale = if (selected) {
+                    INNER_MAX_SCALE
+                } else {
+                    currentSize(
+                        i, n, sel, innerMorphFrom, innerMorphTo, t,
+                        INNER_MAX_SCALE, INNER_MIN_FRAC, INNER_TAU,
+                    )
+                }
+                val radius = base * scale
+                val dim = (0.58f + 0.42f * (scale / INNER_MAX_SCALE)).coerceIn(0.58f, 1f)
+                drawBubble(
+                    canvas = canvas, x = x, y = y, radius = radius, label = cands[i],
+                    selected = selected, bounce = b,
+                    fill = COLOR_CANDIDATE, selectedFill = COLOR_CYAN,
+                    textColor = COLOR_TEXT, selectedTextColor = COLOR_DARK,
+                    alpha = if (selected) 1f else dim,
+                )
+            }
         }
+        return animating
     }
 
     private fun drawBubble(
@@ -521,23 +640,31 @@ class RingKeyboardView(context: Context) : View(context) {
         selectedFill: Int,
         textColor: Int,
         selectedTextColor: Int,
+        alpha: Float = 1f,
     ) {
-        val r = radius * (1f + 0.10f * bounce) + if (selected) dp(1.5f) else 0f
+        val r = radius * (1f + 0.10f * bounce)
+        val fillColor = if (selected) selectedFill else withAlpha(fill, (Color.alpha(fill) * alpha).toInt())
+        val labelColor = if (alpha >= 0.999f) {
+            if (selected) selectedTextColor else textColor
+        } else {
+            val base = if (selected) selectedTextColor else textColor
+            withAlpha(base, (Color.alpha(base) * max(0.62f, alpha)).toInt())
+        }
 
         if (selected) {
             paint.style = Paint.Style.STROKE
             paint.strokeWidth = dp(3f)
             paint.color = withAlpha(selectedFill, 0x66)
-            canvas.drawCircle(x, y, r + dp(4.5f), paint)
+            canvas.drawCircle(x, y, r + dp(4f), paint)
         }
 
         paint.style = Paint.Style.FILL
-        paint.color = if (selected) selectedFill else fill
+        paint.color = fillColor
         canvas.drawCircle(x, y, r, paint)
 
         paint.style = Paint.Style.STROKE
         paint.strokeWidth = dp(1f)
-        paint.color = if (selected) 0x00000000 else 0x38FFFFFF
+        paint.color = if (selected) 0x00000000 else withAlpha(0xFFFFFF, (0x38 * alpha).toInt())
         canvas.drawCircle(x, y, r, paint)
 
         // Auto-fit label: measure at 100px then scale down to the bubble.
@@ -546,8 +673,9 @@ class RingKeyboardView(context: Context) : View(context) {
         textPaint.textSize = 100f
         val measured = textPaint.measureText(label).coerceAtLeast(1f)
         val byWidth = r * 1.62f * 100f / measured
+        // Keep a tiny bubble's glyph legible-ish while never overflowing it.
         val textSize = min(r * 1.05f, byWidth)
-        drawTextCentered(canvas, label, x, y, textSize, if (selected) selectedTextColor else textColor, selected)
+        drawTextCentered(canvas, label, x, y, textSize, labelColor, selected)
     }
 
     private fun drawCenter(canvas: Canvas) {
@@ -559,49 +687,74 @@ class RingKeyboardView(context: Context) : View(context) {
         paint.color = 0x40FFFFFF
         canvas.drawCircle(cx, cy, centerR, paint)
 
+        val mainY = cy - centerR * 0.16f
+        val hintY = cy + centerR * 0.44f
+        val hintMaxW = centerR * 1.72f
+        val hintSize = min(dp(8.5f), centerR * 0.19f)
+
         when (controller.page) {
             Page.LETTERS -> {
                 if (controller.isComposing) {
                     val display = controller.composing
-                    val size = min(dp(22f), centerR * 1.55f / max(1, display.length))
-                    drawTextCentered(canvas, display, cx, cy - dp(8f), size, COLOR_ACCENT, bold = true)
+                    val size = min(dp(22f), centerR * 1.5f / max(1, display.length))
+                    drawTextCentered(canvas, display, cx, mainY, size, COLOR_ACCENT, bold = true, maxWidth = hintMaxW)
                     if (controller.candidates.isEmpty()) {
-                        drawTextCentered(canvas, "无候选 · B 删除", cx, cy + dp(21f), dp(9f), COLOR_WARN, bold = false)
+                        drawTextCentered(canvas, "无候选 · B 删除", cx, hintY, hintSize, COLOR_WARN, bold = false, maxWidth = hintMaxW)
                     } else {
-                        drawTextCentered(canvas, "右摇杆选字 · 按下确认", cx, cy + dp(21f), dp(8.5f), COLOR_MUTED, bold = false)
+                        drawTextCentered(canvas, "右摇杆选字 · 按下确认", cx, hintY, hintSize, COLOR_MUTED, bold = false, maxWidth = hintMaxW)
                     }
                 } else {
                     val label = if (controller.chineseEnabled) "中" else "EN"
-                    drawTextCentered(canvas, label, cx, cy - dp(7f), dp(24f), COLOR_ACCENT, bold = true)
-                    drawTextCentered(canvas, "左摇杆选择 · 按下确认", cx, cy + dp(22f), dp(8.5f), COLOR_MUTED, bold = false)
+                    drawTextCentered(canvas, label, cx, mainY, min(dp(24f), centerR * 0.68f), COLOR_ACCENT, bold = true)
+                    drawTextCentered(canvas, "左摇杆选择 · 按下确认", cx, hintY, hintSize, COLOR_MUTED, bold = false, maxWidth = hintMaxW)
                 }
             }
 
             Page.SYMBOLS -> {
-                drawTextCentered(canvas, "符号", cx, cy - dp(8f), dp(18f), COLOR_CYAN, bold = true)
-                drawTextCentered(canvas, "选符号 · abc 返回", cx, cy + dp(19f), dp(8.5f), COLOR_MUTED, bold = false)
+                drawTextCentered(canvas, "符号", cx, mainY, min(dp(18f), centerR * 0.52f), COLOR_CYAN, bold = true)
+                drawTextCentered(canvas, "选符号 · abc 返回", cx, hintY, hintSize, COLOR_MUTED, bold = false, maxWidth = hintMaxW)
             }
 
             Page.DIGITS -> {
-                drawTextCentered(canvas, "数字", cx, cy - dp(8f), dp(18f), COLOR_CYAN, bold = true)
-                drawTextCentered(canvas, "选数字 · abc 返回", cx, cy + dp(19f), dp(8.5f), COLOR_MUTED, bold = false)
+                drawTextCentered(canvas, "数字", cx, mainY, min(dp(18f), centerR * 0.52f), COLOR_CYAN, bold = true)
+                drawTextCentered(canvas, "选数字 · abc 返回", cx, hintY, hintSize, COLOR_MUTED, bold = false, maxWidth = hintMaxW)
             }
 
             Page.MENU -> {
-                drawTextCentered(canvas, "设置", cx, cy - dp(17f), dp(15f), COLOR_ACCENT, bold = true)
+                drawTextCentered(canvas, "设置", cx, cy - centerR * 0.42f, min(dp(15f), centerR * 0.44f), COLOR_ACCENT, bold = true)
                 val lang = if (controller.chineseEnabled) "中文" else "English"
-                drawTextCentered(canvas, "$lang · 灵敏 ${controller.sensitivity}", cx, cy + dp(2f), dp(9.5f), COLOR_TEXT, bold = false)
+                drawTextCentered(
+                    canvas, "$lang · 灵敏 ${controller.sensitivity}",
+                    cx, cy + centerR * 0.05f, min(dp(9.5f), centerR * 0.20f), COLOR_TEXT, bold = false, maxWidth = hintMaxW,
+                )
                 drawTextCentered(
                     canvas, "震动 ${if (controller.vibrateEnabled) "开" else "关"}",
-                    cx, cy + dp(17f), dp(9.5f), COLOR_MUTED, bold = false,
+                    cx, cy + centerR * 0.44f, min(dp(9.5f), centerR * 0.20f), COLOR_MUTED, bold = false, maxWidth = hintMaxW,
                 )
             }
         }
     }
 
-    private fun drawTextCentered(canvas: Canvas, text: String, x: Float, centerY: Float, sizePx: Float, color: Int, bold: Boolean) {
-        textPaint.textSize = sizePx
+    private fun drawTextCentered(
+        canvas: Canvas,
+        text: String,
+        x: Float,
+        centerY: Float,
+        sizePx: Float,
+        color: Int,
+        bold: Boolean,
+        maxWidth: Float = 0f,
+    ) {
+        var size = sizePx
+        textPaint.textSize = size
         textPaint.typeface = if (bold) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+        if (maxWidth > 0f) {
+            val w = textPaint.measureText(text)
+            if (w > maxWidth && w > 0f) {
+                size *= maxWidth / w
+                textPaint.textSize = size
+            }
+        }
         textPaint.color = color
         val fm = textPaint.fontMetrics
         val baseline = centerY - (fm.ascent + fm.descent) / 2f
@@ -613,6 +766,32 @@ class RingKeyboardView(context: Context) : View(context) {
     }
 
     companion object {
+        // ---- shared ring geometry (also used by OtypeoImeService to size/locate the overlay) ----
+        /** Outer ring radius as a fraction of the shorter screen side. */
+        const val OUTER_RADIUS_FRACTION = 0.245f
+        /** Upper bound for the outer ring radius, in dp. */
+        const val OUTER_RADIUS_MAX_DP = 98f
+        /** Inner candidate ring radius relative to the outer ring. */
+        const val INNER_RATIO = 0.60f
+        /** Extra half-size around the outer ring that the overlay window must cover (dp). */
+        const val RING_EXTENT_DP = 34f
+
+        // Bubble-Shooter style size taper. The selected bubble uses max scale; a bubble
+        // `dist` slots away is maxScale * (minFrac + (1-minFrac) * exp(-dist/tau)).
+        const val OUTER_MAX_SCALE = 1.45f
+        const val OUTER_MIN_FRAC = 0.36f
+        const val OUTER_TAU = 1.8f
+        const val OUTER_BASE_MAX_DP = 17f
+        const val INNER_MAX_SCALE = 1.32f
+        const val INNER_MIN_FRAC = 0.52f
+        const val INNER_TAU = 2.2f
+        const val INNER_BASE_MAX_DP = 15f
+
+        fun outerRingRadiusPx(minScreenPx: Float, density: Float): Float =
+            min(minScreenPx * OUTER_RADIUS_FRACTION, OUTER_RADIUS_MAX_DP * density)
+
+        fun ringExtentPx(density: Float): Float = RING_EXTENT_DP * density
+
         private val COLOR_ACCENT = 0xFFFFC857.toInt()
         private val COLOR_ACCENT_FUNC = 0xFFFFD780.toInt()
         private val COLOR_CYAN = 0xFF4DD0E1.toInt()

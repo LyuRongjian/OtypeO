@@ -205,11 +205,11 @@ class OtypeoImeService : InputMethodService() {
     /** Half-size of the square overlay window, matching RingKeyboardView geometry. */
     private fun overlayRadiusPx(): Float {
         val dm = resources.displayMetrics
-        val outerR = minOf(
-            minOf(dm.widthPixels, dm.heightPixels).toFloat() * 0.335f,
-            200f * dm.density,
+        val outerR = RingKeyboardView.outerRingRadiusPx(
+            minOf(dm.widthPixels, dm.heightPixels).toFloat(),
+            dm.density,
         )
-        return outerR + 34f * dm.density
+        return outerR + RingKeyboardView.ringExtentPx(dm.density)
     }
 
     private fun positionOverlay() {
