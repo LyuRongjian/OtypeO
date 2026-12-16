@@ -564,8 +564,9 @@ class RingKeyboardView(context: Context) : View(context) {
 
     /**
      * Circular countdown drawn just outside the centre circle while the finger
-     * rests on it: the accent arc sweeps clockwise from 12 o'clock and fills up
-     * over the long-press duration, just before the keyboard hides itself.
+     * rests on it. It starts as a full circle at touch-down and drains away
+     * counterclockwise (the leading end retreats back to 12 o'clock) over the
+     * long-press duration; when empty the keyboard hides itself.
      */
     private fun drawCenterLongPressProgress(canvas: Canvas, now: Long) {
         if (centerLongPressStart <= 0L || !centerMenuOpen) return
@@ -578,10 +579,11 @@ class RingKeyboardView(context: Context) : View(context) {
         paint.strokeWidth = dp(3.4f)
         paint.color = 0x3DFFFFFF
         canvas.drawCircle(cx, cy, radius, paint)
-        if (progress > 0f) {
+        val remaining = 1f - progress
+        if (remaining > 0.001f) {
             paint.strokeWidth = dp(4.2f)
             paint.color = COLOR_ACCENT
-            canvas.drawArc(rect, -90f, 360f * progress, false, paint)
+            canvas.drawArc(rect, -90f, 360f * remaining, false, paint)
         }
         paint.strokeCap = Paint.Cap.BUTT
     }
