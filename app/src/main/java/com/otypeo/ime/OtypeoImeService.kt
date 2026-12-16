@@ -337,16 +337,28 @@ class OtypeoImeService : InputMethodService() {
         val x = info.insertionMarkerHorizontal
         if (x.isNaN()) return
         // Prefer the vertical middle of the cursor marker so the ring is centered on
-        // the caret itself; fall back to the baseline if top/bottom are unavailable.
+        // the caret's line; fall back to the baseline if top/bottom are unavailable.
         val top = info.insertionMarkerTop
         val bottom = info.insertionMarkerBottom
-        val y = if (!top.isNaN() && !bottom.isNaN() && bottom > top) {
-            (top + bottom) / 2f
-        } else {
-            info.insertionMarkerBaseline
-        }
+        val markerHeight = if (!top.isNaN() && !bottom.isNaN() && bottom > top) bottom - top else 0f
+        val y = if (markerHeight > 0f) (top + bottom) / 2f else info.insertionMarkerBaseline
         if (y.isNaN()) return
-        val pts = floatArrayOf(x, y)
+        // Place the ring's centre two character widths after the last character
+        // (i.e. two widths past the caret) so the ring doesn't sit on the text.
+        // Use an actual glyph bound when the editor reports one for composing text;
+        // otherwise derive one CJK character advance from the caret height
+        // (marker height ≈ 1.33 × em, so glyph width ≈ height × 0.75).
+        var charWidth = 0f
+        val compStart = info.composingTextStart
+        val comp = info.composingText
+        if (compStart >= 0 && !comp.isNullOrEmpty()) {
+            val glyph = info.getCharacterBounds(compStart + comp.length - 1)
+            if (glyph != null && glyph.width() > 0f) charWidth = glyph.width()
+        }
+        if (charWidth <= 0f && markerHeight > 0f) charWidth = markerHeight * 0.75f
+        if (charWidth <= 0f) charWidth = 16f * resources.displayMetrics.scaledDensity
+        val ringX = x + 2f * charWidth
+        val pts = floatArrayOf(ringX, y)
         info.matrix.mapPoints(pts)
         cursorScreenX = pts[0]
         cursorScreenY = pts[1]
