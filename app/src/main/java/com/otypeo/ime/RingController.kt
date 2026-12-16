@@ -27,6 +27,8 @@ enum class RingAction {
     SENS_DOWN,
     SENS_UP,
     TOGGLE_VIBRATE,
+    PREVIEW_LESS,
+    PREVIEW_MORE,
     HIDE,
 }
 
@@ -73,6 +75,7 @@ class RingController(
     chinese: Boolean = true,
     sensitivity: Int = 2,
     vibrate: Boolean = true,
+    previewOpacity: Float = DEFAULT_PREVIEW_OPACITY,
 ) {
     var page: Page = Page.LETTERS
         private set
@@ -85,6 +88,10 @@ class RingController(
     var sensitivity: Int = sensitivity.coerceIn(1, 3)
         private set
     var vibrateEnabled: Boolean = vibrate
+        private set
+
+    /** Alpha (0.1..0.9) of the translucent current-letter preview bubble in the inner ring. */
+    var previewOpacity: Float = previewOpacity.coerceIn(MIN_PREVIEW_OPACITY, MAX_PREVIEW_OPACITY)
         private set
 
     var composing: String = ""
@@ -128,10 +135,16 @@ class RingController(
         }
     }
 
-    fun applySettings(chinese: Boolean, newSensitivity: Int, vibrate: Boolean) {
+    fun applySettings(
+        chinese: Boolean,
+        newSensitivity: Int,
+        vibrate: Boolean,
+        newPreviewOpacity: Float = previewOpacity,
+    ) {
         chineseEnabled = chinese
         sensitivity = newSensitivity.coerceIn(1, 3)
         vibrateEnabled = vibrate
+        previewOpacity = newPreviewOpacity.coerceIn(MIN_PREVIEW_OPACITY, MAX_PREVIEW_OPACITY)
         if (composing.isNotEmpty() && !chineseEnabled) clearComposition()
     }
 
@@ -241,6 +254,10 @@ class RingController(
             RingAction.SENS_UP -> sensitivity = (sensitivity + 1).coerceAtMost(3)
 
             RingAction.TOGGLE_VIBRATE -> vibrateEnabled = !vibrateEnabled
+
+            RingAction.PREVIEW_LESS -> previewOpacity = (previewOpacity - PREVIEW_OPACITY_STEP).coerceAtLeast(MIN_PREVIEW_OPACITY)
+
+            RingAction.PREVIEW_MORE -> previewOpacity = (previewOpacity + PREVIEW_OPACITY_STEP).coerceAtMost(MAX_PREVIEW_OPACITY)
 
             RingAction.HIDE -> commands.add(Command.Hide)
         }
@@ -370,9 +387,18 @@ class RingController(
             RingItem("中/英", RingAction.TOGGLE_CHINESE, functionKey = true),
             RingItem("灵敏-", RingAction.SENS_DOWN, functionKey = true),
             RingItem("灵敏+", RingAction.SENS_UP, functionKey = true),
+            RingItem("变淡", RingAction.PREVIEW_LESS, functionKey = true),
+            RingItem("变浓", RingAction.PREVIEW_MORE, functionKey = true),
             RingItem(if (vibrateEnabled) "震动开" else "震动关", RingAction.TOGGLE_VIBRATE, functionKey = true),
             RingItem("隐藏", RingAction.HIDE, functionKey = true),
             RingItem("返回", RingAction.BACK_TO_LETTERS, functionKey = true),
         )
+    }
+
+    companion object {
+        const val DEFAULT_PREVIEW_OPACITY = 0.35f
+        const val MIN_PREVIEW_OPACITY = 0.10f
+        const val MAX_PREVIEW_OPACITY = 0.90f
+        const val PREVIEW_OPACITY_STEP = 0.10f
     }
 }

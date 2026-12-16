@@ -72,17 +72,12 @@ class RingKeyboardView(context: Context) : View(context) {
     private var innerMorphStart = 0L
     private val morphDuration = 170L
 
-    private var downHit: Hit? = null
+    // Rotary-style touch drag state. The choice is confirmed on finger-up,
+    // never on touch-down.
+    private var touchActive = false
+    private var touchInner = false
+    private var touchPointerId = -1
     private var prevHatAngle = -1f
-
-    private data class Hit(val inner: Boolean, val index: Int, val x: Float, val y: Float, val r: Float) {
-        fun contains(px: Float, py: Float): Boolean {
-            val dx = px - x
-            val dy = py - y
-            val rr = r * 1.25f
-            return dx * dx + dy * dy <= rr * rr
-        }
-    }
 
     init {
         isFocusable = true
@@ -263,27 +258,48 @@ class RingKeyboardView(context: Context) : View(context) {
         updateGeometry()
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
-                downHit = hitTest(event.x, event.y)
-                return downHit != null
+                val x = event.x
+                val y = event.y
+                val r = hypot(x - cx, y - cy)
+                val maxR = outerR + dp(RING_EXTENT_DP)
+                if (r > maxR || r < centerR * 0.85f) return false
+                val boundary = if (controller.innerVisible) {
+                    (innerR + outerR) * 0.55f
+                } else {
+                    outerR * 0.82f
+                }
+                touchInner = controller.innerVisible && r < boundary
+                touchActive = true
+                touchPointerId = event.getPointerId(0)
+                // Highlight follows the finger immediately, but nothing is committed yet.
+                selectByTouch(x, y)
+                return true
+            }
+
+            MotionEvent.ACTION_MOVE -> {
+                if (!touchActive) return false
+                val idx = event.findPointerIndex(touchPointerId)
+                if (idx < 0) return true
+                // Rotary dial: sliding around the ring moves the highlight slot by slot.
+                selectByTouch(event.getX(idx), event.getY(idx))
+                return true
             }
 
             MotionEvent.ACTION_UP -> {
-                val hit = downHit
-                downHit = null
-                if (hit != null && hit.contains(event.x, event.y)) {
-                    if (hit.inner) {
-                        controller.selectInner(hit.index)
-                        confirmInner()
-                    } else {
-                        controller.selectOuter(hit.index)
-                        confirmOuter()
-                    }
-                }
+                if (!touchActive) return false
+                val idx = event.findPointerIndex(touchPointerId)
+                val wasInner = touchInner
+                touchActive = false
+                touchPointerId = -1
+                if (idx >= 0) selectByTouch(event.getX(idx), event.getY(idx))
+                // Confirm on finger-up (抬手选择), not on touch-down.
+                if (wasInner) confirmInner() else confirmOuter()
                 return true
             }
 
             MotionEvent.ACTION_CANCEL -> {
-                downHit = null
+                touchActive = false
+                touchPointerId = -1
                 return true
             }
         }
@@ -295,43 +311,26 @@ class RingKeyboardView(context: Context) : View(context) {
         return true
     }
 
-    private fun hitTest(px: Float, py: Float): Hit? {
-        val minTouchR = dp(11f)
-        if (controller.innerVisible) {
-            val cands = controller.candidates
-            val n = cands.size
-            if (n > 0) {
-                val base = innerBaseBubbleRadius()
-                for (i in 0 until n) {
-                    val a = Math.toRadians(-90.0 + i * 360.0 / n)
-                    val x = cx + innerR * cos(a).toFloat()
-                    val y = cy + innerR * sin(a).toFloat()
-                    val scale = sizeFactor(
-                        slotDistance(i, controller.innerIndex, n),
-                        INNER_MAX_SCALE, INNER_MIN_FRAC, INNER_TAU,
-                    )
-                    val hit = Hit(true, i, x, y, max(base * scale, minTouchR))
-                    if (hit.contains(px, py)) return hit
-                }
+    /** Maps a touch point to a slot by its angle and moves the highlight there. */
+    private fun selectByTouch(x: Float, y: Float) {
+        val angle = Math.toDegrees(atan2((y - cy).toDouble(), (x - cx).toDouble())).toFloat()
+        if (touchInner) {
+            val n = controller.candidates.size
+            if (n == 0) return
+            val next = RingMath.slotForAngle(angle, n, controller.innerIndex, TOUCH_MARGIN)
+            if (next != controller.innerIndex) {
+                controller.selectInner(next)
+                onNavigated(inner = true)
+            }
+        } else {
+            val n = controller.items.size
+            if (n == 0) return
+            val next = RingMath.slotForAngle(angle, n, controller.outerIndex, TOUCH_MARGIN)
+            if (next != controller.outerIndex) {
+                controller.selectOuter(next)
+                onNavigated(inner = false)
             }
         }
-        val items = controller.items
-        val n = items.size
-        if (n > 0) {
-            val base = outerBaseBubbleRadius(n)
-            for (i in 0 until n) {
-                val a = Math.toRadians(-90.0 + i * 360.0 / n)
-                val x = cx + outerR * cos(a).toFloat()
-                val y = cy + outerR * sin(a).toFloat()
-                val scale = sizeFactor(
-                    slotDistance(i, controller.outerIndex, n),
-                    OUTER_MAX_SCALE, OUTER_MIN_FRAC, OUTER_TAU,
-                )
-                val hit = Hit(false, i, x, y, max(base * scale, minTouchR))
-                if (hit.contains(px, py)) return hit
-            }
-        }
-        return null
     }
 
     // ------------------------------------------------------------------ actions
@@ -533,6 +532,9 @@ class RingKeyboardView(context: Context) : View(context) {
         val step = 360.0 / n
         val base = outerBaseBubbleRadius(n)
         val shiftActive = controller.page == Page.LETTERS && controller.shift
+        // On the letter ring only the selected slot and its 2 neighbours on each
+        // side keep real bubbles; every other slot collapses into a small dot.
+        val windowed = controller.page == Page.LETTERS
 
         // Draw every bubble except the selected one first, then the selected
         // bubble on top so the big one always overlaps its smaller neighbours cleanly.
@@ -543,6 +545,12 @@ class RingKeyboardView(context: Context) : View(context) {
                 val a = Math.toRadians(-90.0 + i * step)
                 val x = cx + outerR * cos(a).toFloat()
                 val y = cy + outerR * sin(a).toFloat()
+                if (windowed && !selected && slotDistance(i, sel, n) > WINDOW_NEIGHBORS) {
+                    paint.style = Paint.Style.FILL
+                    paint.color = 0x66FFFFFF
+                    canvas.drawCircle(x, y, dp(2.6f), paint)
+                    continue
+                }
                 val item = items[i]
                 val b = if (!bounceInner && bounceIndex == i) bounce else 0f
                 val scale = if (selected) {
@@ -704,9 +712,9 @@ class RingKeyboardView(context: Context) : View(context) {
                         drawTextCentered(canvas, "右摇杆选字 · 按下确认", cx, hintY, hintSize, COLOR_MUTED, bold = false, maxWidth = hintMaxW)
                     }
                 } else {
-                    val label = if (controller.chineseEnabled) "中" else "EN"
-                    drawTextCentered(canvas, label, cx, mainY, min(dp(24f), centerR * 0.68f), COLOR_ACCENT, bold = true)
-                    drawTextCentered(canvas, "左摇杆选择 · 按下确认", cx, hintY, hintSize, COLOR_MUTED, bold = false, maxWidth = hintMaxW)
+                    // Inner ring: translucent "ghost bubble" previewing the current
+                    // outer selection (rotary-dial style), opacity tunable in the menu.
+                    drawGhostPreview(canvas)
                 }
             }
 
@@ -725,14 +733,45 @@ class RingKeyboardView(context: Context) : View(context) {
                 val lang = if (controller.chineseEnabled) "中文" else "English"
                 drawTextCentered(
                     canvas, "$lang · 灵敏 ${controller.sensitivity}",
-                    cx, cy + centerR * 0.05f, min(dp(9.5f), centerR * 0.20f), COLOR_TEXT, bold = false, maxWidth = hintMaxW,
+                    cx, cy + centerR * 0.02f, min(dp(9.5f), centerR * 0.20f), COLOR_TEXT, bold = false, maxWidth = hintMaxW,
                 )
+                val pct = Math.round(controller.previewOpacity * 100f)
+                val vib = if (controller.vibrateEnabled) "开" else "关"
                 drawTextCentered(
-                    canvas, "震动 ${if (controller.vibrateEnabled) "开" else "关"}",
-                    cx, cy + centerR * 0.44f, min(dp(9.5f), centerR * 0.20f), COLOR_MUTED, bold = false, maxWidth = hintMaxW,
+                    canvas, "气泡 $pct% · 震动$vib",
+                    cx, cy + centerR * 0.40f, min(dp(9.5f), centerR * 0.20f), COLOR_MUTED, bold = false, maxWidth = hintMaxW,
                 )
             }
         }
+    }
+
+    /** Translucent preview of the currently selected outer item, drawn in the inner ring. */
+    private fun drawGhostPreview(canvas: Canvas) {
+        val items = controller.items
+        val item = items.getOrNull(controller.outerIndex.coerceIn(0, items.lastIndex)) ?: return
+        val opacity = controller.previewOpacity.coerceIn(0.05f, 1f)
+        val r = centerR * 0.95f
+        val accent = if (item.functionKey) COLOR_ACCENT_FUNC else COLOR_ACCENT
+
+        paint.style = Paint.Style.FILL
+        paint.color = withAlpha(accent, (255f * opacity).toInt())
+        canvas.drawCircle(cx, cy, r, paint)
+        paint.style = Paint.Style.STROKE
+        paint.strokeWidth = dp(2f)
+        paint.color = withAlpha(accent, (255f * min(1f, opacity + 0.30f)).toInt())
+        canvas.drawCircle(cx, cy, r, paint)
+
+        val textAlpha = (255f * min(1f, opacity + 0.55f)).toInt()
+        drawTextCentered(
+            canvas, item.label, cx, cy - r * 0.10f,
+            min(dp(30f), r * 1.0f), withAlpha(COLOR_TEXT, textAlpha), bold = true, maxWidth = r * 1.42f,
+        )
+        val sub = if (controller.chineseEnabled) "中" else "EN"
+        drawTextCentered(
+            canvas, sub, cx, cy + r * 0.46f,
+            min(dp(9.5f), r * 0.24f), withAlpha(COLOR_MUTED, (255f * min(1f, opacity + 0.45f)).toInt()),
+            bold = false, maxWidth = r * 1.0f,
+        )
     }
 
     private fun drawTextCentered(
@@ -786,6 +825,11 @@ class RingKeyboardView(context: Context) : View(context) {
         const val INNER_MIN_FRAC = 0.52f
         const val INNER_TAU = 2.2f
         const val INNER_BASE_MAX_DP = 15f
+
+        /** How many labelled neighbours stay visible on each side of the selection. */
+        const val WINDOW_NEIGHBORS = 2
+        /** Slot hysteresis (fraction of one slot) while dragging a finger around the ring. */
+        const val TOUCH_MARGIN = 0.04f
 
         fun outerRingRadiusPx(minScreenPx: Float, density: Float): Float =
             min(minScreenPx * OUTER_RADIUS_FRACTION, OUTER_RADIUS_MAX_DP * density)

@@ -421,6 +421,7 @@ class OtypeoImeService : InputMethodService() {
             .putBoolean(Prefs.KEY_CHINESE, c.chineseEnabled)
             .putInt(Prefs.KEY_SENSITIVITY, c.sensitivity)
             .putBoolean(Prefs.KEY_VIBRATE, c.vibrateEnabled)
+            .putInt(Prefs.KEY_PREVIEW_OPACITY, Math.round(c.previewOpacity * 100f))
             .apply()
     }
 
@@ -430,6 +431,10 @@ class OtypeoImeService : InputMethodService() {
             chinese = prefs.getBoolean(Prefs.KEY_CHINESE, true),
             newSensitivity = prefs.getInt(Prefs.KEY_SENSITIVITY, 2),
             vibrate = prefs.getBoolean(Prefs.KEY_VIBRATE, true),
+            newPreviewOpacity = prefs.getInt(
+                Prefs.KEY_PREVIEW_OPACITY,
+                Math.round(RingController.DEFAULT_PREVIEW_OPACITY * 100f),
+            ) / 100f,
         )
     }
 

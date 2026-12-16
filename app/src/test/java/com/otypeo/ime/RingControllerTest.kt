@@ -227,7 +227,7 @@ class RingControllerTest {
         c.selectOuter(29) // gear
         c.pressOuter()
         assertEquals(Page.MENU, c.page)
-        assertEquals(6, c.items.size)
+        assertEquals(8, c.items.size)
 
         c.selectOuter(0)
         c.pressOuter()
@@ -241,14 +241,29 @@ class RingControllerTest {
         c.pressOuter()
         assertEquals(1, c.sensitivity)
 
-        c.selectOuter(3) // vibrate toggle
+        c.selectOuter(3) // preview dimmer
+        c.pressOuter()
+        assertTrue(c.previewOpacity < RingController.DEFAULT_PREVIEW_OPACITY)
+        val dimmed = c.previewOpacity
+        c.selectOuter(4) // preview brighter
+        c.pressOuter()
+        c.pressOuter()
+        c.pressOuter()
+        c.pressOuter()
+        c.pressOuter()
+        c.pressOuter()
+        c.pressOuter() // clamps at max 0.90
+        assertEquals(RingController.MAX_PREVIEW_OPACITY, c.previewOpacity, 0.001f)
+        assertTrue(dimmed < c.previewOpacity)
+
+        c.selectOuter(5) // vibrate toggle
         c.pressOuter()
         assertFalse(c.vibrateEnabled)
 
-        c.selectOuter(4) // hide
+        c.selectOuter(6) // hide
         assertEquals(listOf(Command.Hide), c.pressOuter())
 
-        c.selectOuter(5) // back
+        c.selectOuter(7) // back
         c.pressOuter()
         assertEquals(Page.LETTERS, c.page)
     }

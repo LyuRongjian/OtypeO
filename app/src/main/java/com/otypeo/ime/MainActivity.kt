@@ -131,7 +131,8 @@ class MainActivity : Activity() {
                 "• 中文模式下确认字母后，内环弹出备选字\n" +
                 "• 右摇杆：在内环转动选择备选字，按下右摇杆（R3）上屏\n" +
                 "• B 退格 · X 空格 · Y 回车 · 十字键逐格移动\n" +
-                "• 齿轮 ⚙：切换中/英、摇杆灵敏度、震动、隐藏键盘"
+                "• 触摸：在环上滑动选择（像转盘电话），抬手确认\n" +
+                "• 齿轮 ⚙：切换中/英、灵敏度、候选气泡浓淡、震动、隐藏键盘"
             textSize = 13.5f
             setTextColor(COLOR_MUTED)
             setLineSpacing(dp(3f).toFloat(), 1f)
