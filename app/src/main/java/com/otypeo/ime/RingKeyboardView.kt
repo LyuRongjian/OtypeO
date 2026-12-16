@@ -14,7 +14,6 @@ import android.view.InputDevice
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
-import android.view.ViewConfiguration
 import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.cos
@@ -86,7 +85,7 @@ class RingKeyboardView(context: Context) : View(context) {
     private var centerLongPressFired = false
     /** uptimeMillis when the long-press-to-hide countdown started; 0 = not counting. */
     private var centerLongPressStart = 0L
-    private val centerLongPressDurationMs = ViewConfiguration.getLongPressTimeout().toLong()
+    private val centerLongPressDurationMs = 3000L
     /** Long-pressing the centre circle without sliding to a petal hides the keyboard. */
     private val centerLongPressRunnable = Runnable {
         if (!centerMenuOpen || centerMenuTarget >= 0) return@Runnable
@@ -1194,13 +1193,28 @@ class RingKeyboardView(context: Context) : View(context) {
         canvas.drawCircle(cx, cy, r, paint)
 
         val textAlpha = (255f * min(1f, opacity + 0.55f)).toInt()
+        // While a finger is sliding on the outer letter ring, underline the letter
+        // shown in the centre circle; the underline disappears as soon as the
+        // finger is lifted (selection confirmed or touch cancelled).
+        val slidingLetters = touchActive && !touchInner && controller.page == Page.LETTERS
+        val letterY = cy - r * if (slidingLetters) 0.18f else 0.10f
         drawTextCentered(
-            canvas, item.label, cx, cy - r * 0.10f,
+            canvas, item.label, cx, letterY,
             min(dp(30f), r * 1.0f), withAlpha(COLOR_TEXT, textAlpha), bold = true, maxWidth = r * 1.42f,
         )
+        if (slidingLetters) {
+            val labelWidth = min(textPaint.measureText(item.label), r * 0.92f)
+            paint.style = Paint.Style.STROKE
+            paint.strokeCap = Paint.Cap.ROUND
+            paint.strokeWidth = dp(2.6f)
+            paint.color = withAlpha(COLOR_TEXT, textAlpha)
+            val underlineY = cy + r * 0.28f
+            canvas.drawLine(cx - labelWidth / 2f, underlineY, cx + labelWidth / 2f, underlineY, paint)
+            paint.strokeCap = Paint.Cap.BUTT
+        }
         val sub = if (controller.chineseEnabled) "中" else "EN"
         drawTextCentered(
-            canvas, sub, cx, cy + r * 0.46f,
+            canvas, sub, cx, cy + r * if (slidingLetters) 0.60f else 0.46f,
             min(dp(9.5f), r * 0.24f), withAlpha(COLOR_MUTED, (255f * min(1f, opacity + 0.45f)).toInt()),
             bold = false, maxWidth = r * 1.0f,
         )
