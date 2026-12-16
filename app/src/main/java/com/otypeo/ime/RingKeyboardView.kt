@@ -325,7 +325,11 @@ class RingKeyboardView(context: Context) : View(context) {
         } else {
             val n = controller.items.size
             if (n == 0) return
-            val next = RingMath.slotForAngle(angle, n, controller.outerIndex, TOUCH_MARGIN)
+            val next = if (controller.page == Page.LETTERS && n >= 6) {
+                RingMath.slotForVisualAngle(angle, n, controller.outerIndex, TOUCH_MARGIN)
+            } else {
+                RingMath.slotForAngle(angle, n, controller.outerIndex, TOUCH_MARGIN)
+            }
             if (next != controller.outerIndex) {
                 controller.selectOuter(next)
                 onNavigated(inner = false)
@@ -524,6 +528,11 @@ class RingKeyboardView(context: Context) : View(context) {
         if (n == 0) return false
 
         val sel = controller.outerIndex
+        if (controller.page == Page.LETTERS && n >= 6) {
+            drawLetterDial(canvas, bounce, items, n, sel)
+            return false
+        }
+
         if (sel != outerMorphTo) {
             outerMorphFrom = if (outerMorphTo < 0) sel else outerMorphTo
             outerMorphTo = sel
@@ -535,9 +544,6 @@ class RingKeyboardView(context: Context) : View(context) {
         val step = 360.0 / n
         val base = outerBaseBubbleRadius(n)
         val shiftActive = controller.page == Page.LETTERS && controller.shift
-        // On the letter ring only the selected slot and its 2 neighbours on each
-        // side keep real bubbles; every other slot collapses into a small dot.
-        val windowed = controller.page == Page.LETTERS
 
         // Draw far bubbles first and the selected bubble last, so overlapping
         // neighbours always sit behind the bigger bubbles closer to the selection.
@@ -547,23 +553,16 @@ class RingKeyboardView(context: Context) : View(context) {
             val a = Math.toRadians(-90.0 + i * step)
             val cosA = cos(a).toFloat()
             val sinA = sin(a).toFloat()
-            if (windowed && slotDistance(i, sel, n) > WINDOW_NEIGHBORS) {
-                // Hidden slots collapse into small dots on the same orbit as the bubbles.
-                paint.style = Paint.Style.FILL
-                paint.color = 0x66FFFFFF
-                canvas.drawCircle(cx + outerR * cosA, cy + outerR * sinA, dp(2.4f), paint)
-                continue
-            }
             val x = cx + outerR * cosA
             val y = cy + outerR * sinA
             val item = items[i]
             val b = if (!bounceInner && bounceIndex == i) bounce else 0f
             val scale = currentSize(
                 i, n, sel, outerMorphFrom, outerMorphTo, t,
-                OUTER_MAX_SCALE, OUTER_MIN_FRAC, OUTER_TAU,
+                OUTER_LIST_MAX_SCALE, OUTER_MIN_FRAC, OUTER_TAU,
             )
             val radius = base * scale
-            val dim = (0.52f + 0.48f * (scale / OUTER_MAX_SCALE)).coerceIn(0.52f, 1f)
+            val dim = (0.52f + 0.48f * (scale / OUTER_LIST_MAX_SCALE)).coerceIn(0.52f, 1f)
 
             var fill = if (item.functionKey) COLOR_FUNC else COLOR_PANEL
             var textColor = if (item.functionKey) COLOR_FUNC_TEXT else COLOR_TEXT
@@ -576,7 +575,7 @@ class RingKeyboardView(context: Context) : View(context) {
                 selected = false, bounce = b,
                 fill = fill, selectedFill = COLOR_ACCENT,
                 textColor = textColor, selectedTextColor = COLOR_DARK,
-                alpha = dim, labelWidthFactor = if (windowed) 0.72f else 1.62f,
+                alpha = dim,
             )
         }
         // Selected bubble on top of everything.
@@ -588,7 +587,7 @@ class RingKeyboardView(context: Context) : View(context) {
             val item = items[i]
             val b = if (!bounceInner && bounceIndex == i) bounce else 0f
             drawBubble(
-                canvas = canvas, x = x, y = y, radius = base * OUTER_MAX_SCALE, label = item.label,
+                canvas = canvas, x = x, y = y, radius = base * OUTER_LIST_MAX_SCALE, label = item.label,
                 selected = true, bounce = b,
                 fill = if (item.functionKey) COLOR_FUNC else COLOR_PANEL,
                 selectedFill = if (item.functionKey) COLOR_ACCENT_FUNC else COLOR_ACCENT,
@@ -598,6 +597,62 @@ class RingKeyboardView(context: Context) : View(context) {
             )
         }
         return animating
+    }
+
+    /**
+     * Letter dial: the selected slot and its ±2 neighbours are spread out on the
+     * orbit (0°, ±21°, ±41°) so the three big bubbles (selected + immediate
+     * neighbours) have room to grow; the 25 hidden slots are packed as small dots
+     * on the same orbit, ~11° apart.
+     */
+    private fun drawLetterDial(canvas: Canvas, bounce: Float, items: List<RingItem>, n: Int, sel: Int) {
+        val step = 360.0 / n
+        val baseAngle = -90.0 + sel * step
+        val offset = (0 until n).map { RingMath.windowOffsetDeg(it, n) }
+        val bigR = letterBigBubbleRadius()
+        val smallR = bigR * WINDOW_NEIGHBOR2_FRAC
+
+        // Hidden slots: dots on the same orbit, packed into the remaining arc.
+        paint.style = Paint.Style.FILL
+        paint.color = 0x66FFFFFF
+        val dotR = dp(2.4f)
+        for (u in 3 until n - 2) {
+            val a = Math.toRadians(baseAngle + offset[u])
+            canvas.drawCircle(cx + outerR * cos(a).toFloat(), cy + outerR * sin(a).toFloat(), dotR, paint)
+        }
+
+        // Draw the ±2 bubbles first, then the ±1 neighbours, then the selected one on top.
+        val drawOrder = intArrayOf(n - 2, 2, n - 1, 1, 0)
+        for (u in drawOrder) {
+            val i = RingMath.floorModIndex(sel + u, n)
+            val a = Math.toRadians(baseAngle + offset[u])
+            val x = cx + outerR * cos(a).toFloat()
+            val y = cy + outerR * sin(a).toFloat()
+            val item = items[i]
+            val selected = u == 0
+            val radius = if (u == 2 || u == n - 2) smallR else bigR
+            val b = if (!bounceInner && bounceIndex == i) bounce else 0f
+
+            var fill = if (item.functionKey) COLOR_FUNC else COLOR_PANEL
+            var textColor = if (item.functionKey) COLOR_FUNC_TEXT else COLOR_TEXT
+            if (item.action == RingAction.SHIFT && controller.shift && !selected) {
+                fill = COLOR_SHIFT_ON
+                textColor = COLOR_ACCENT
+            }
+            drawBubble(
+                canvas = canvas, x = x, y = y, radius = radius, label = item.label,
+                selected = selected, bounce = b,
+                fill = fill, selectedFill = if (item.functionKey) COLOR_ACCENT_FUNC else COLOR_ACCENT,
+                textColor = textColor, selectedTextColor = COLOR_DARK,
+                alpha = if (selected || u == 1 || u == n - 1) 1f else 0.88f,
+            )
+        }
+    }
+
+    /** Big-bubble radius on the letter dial: sized from the spread chord so the trio just touch. */
+    private fun letterBigBubbleRadius(): Float {
+        val chord = 2f * outerR * kotlin.math.sin(Math.toRadians(RingMath.WINDOW_SPREAD_1 / 2.0)).toFloat()
+        return min(chord * 0.52f, dp(46f))
     }
 
     /** Draws the inner candidate ring; returns true while its selection morph is running. */
@@ -842,14 +897,14 @@ class RingKeyboardView(context: Context) : View(context) {
         /** Extra half-size around the outer ring that the overlay window must cover (dp). */
         const val RING_EXTENT_DP = 34f
 
-        // Size taper: selected bubble + immediate left/right neighbours share maxScale
-        // (three big bubbles, slightly overlapping like a tight cluster); the labels
-        // stay clear because the selected bubble is drawn last, on top and wide
-        // labels are squeezed a little. Slots further away shrink fast.
-        const val OUTER_MAX_SCALE = 1.57f
+        // Non-letter pages (symbols / digits / menu) show every bubble on a uniform
+// ring with a gentle taper; the letter page uses drawLetterDial instead.
+        const val OUTER_LIST_MAX_SCALE = 1.08f
         const val OUTER_MIN_FRAC = 0.30f
         const val OUTER_TAU = 1.6f
         const val OUTER_BASE_MAX_DP = 17f
+        /** Radius of the ±2 bubbles relative to the big trio on the letter dial. */
+        const val WINDOW_NEIGHBOR2_FRAC = 0.66f
         const val INNER_MAX_SCALE = 1.08f
         const val INNER_MIN_FRAC = 0.52f
         const val INNER_TAU = 2.2f

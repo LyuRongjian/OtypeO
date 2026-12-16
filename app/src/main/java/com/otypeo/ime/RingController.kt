@@ -40,6 +40,90 @@ data class RingItem(
 )
 
 object RingMath {
+    /** Spread angles (degrees from the selected slot) of the two visible neighbours on each side. */
+    const val WINDOW_SPREAD_1 = 21f
+    const val WINDOW_SPREAD_2 = 41f
+
+    /**
+     * Visual angular offset (degrees, clockwise positive) of the slot [u] steps
+     * clockwise from the selected slot on a dial of [n] slots.
+     *
+     * The selected slot and its two neighbours on each side are spread out
+     * (0°, ±21°, ±41°) so big bubbles have room; all remaining hidden slots are
+     * packed as evenly spaced dots on the rest of the circle (~11° apart for
+     * n = 30). Returning offsets are strictly increasing for u = 0..n-1.
+     */
+    fun windowOffsetDeg(u: Int, n: Int): Float {
+        if (n <= 0) return 0f
+        val uu = ((u % n) + n) % n
+        return when (uu) {
+            0 -> 0f
+            1 -> WINDOW_SPREAD_1
+            2 -> WINDOW_SPREAD_2
+            n - 1 -> -WINDOW_SPREAD_1
+            n - 2 -> -WINDOW_SPREAD_2
+            else -> {
+                val hidden = n - 5
+                if (hidden <= 0) {
+                    -WINDOW_SPREAD_2
+                } else {
+                    val step = (360f - 2f * WINDOW_SPREAD_2) / hidden
+                    WINDOW_SPREAD_2 + (uu - 3 + 0.5f) * step
+                }
+            }
+        }
+    }
+
+    private fun norm360(v: Float): Float = ((v % 360f) + 360f) % 360f
+
+    private fun inCircularSpan(x: Float, lo: Float, hi: Float): Boolean {
+        val l = norm360(lo)
+        val h = norm360(hi)
+        val v = norm360(x)
+        return if (l <= h) v in l..h else (v >= l || v <= h)
+    }
+
+    /**
+     * Inverse of [windowOffsetDeg] relative to the currently selected slot:
+     * maps an absolute stick/finger angle to the slot drawn in that direction
+     * on the spread dial. [marginRatio] widens the current slot slightly so
+     * small jitter around a boundary does not flip the selection.
+     */
+    fun slotForVisualAngle(angleDeg: Float, n: Int, current: Int, marginRatio: Float): Int {
+        if (n <= 0) return 0
+        val cur = floorModIndex(current, n)
+        val stepDeg = 360f / n
+        val base = -90f + cur * stepDeg
+        val delta = norm360(angleDeg - base)
+
+        val offs = FloatArray(n) { norm360(windowOffsetDeg(it, n)) }
+        var raw = -1
+        for (u in 0 until n) {
+            val prev = if (u == 0) offs[n - 1] - 360f else offs[u - 1]
+            val next = if (u == n - 1) offs[0] + 360f else offs[u + 1]
+            val lo = (prev + offs[u]) / 2f
+            val hi = (offs[u] + next) / 2f
+            if (inCircularSpan(delta, lo, hi)) {
+                raw = u
+                break
+            }
+        }
+        if (raw < 0) raw = 0
+        if (raw == 0) return cur
+
+        if (marginRatio > 0f) {
+            val prevC = if (cur == 0) offs[n - 1] - 360f else offs[cur - 1]
+            val nextC = if (cur == n - 1) offs[0] + 360f else offs[cur + 1]
+            val loRel = (prevC + offs[cur]) / 2f - offs[cur]
+            val hiRel = (offs[cur] + nextC) / 2f - offs[cur]
+            var dRel = delta - offs[cur]
+            dRel = ((dRel + 180f) % 360f + 360f) % 360f - 180f
+            val margin = marginRatio.coerceIn(0f, 0.49f) * stepDeg
+            if (dRel >= loRel - margin && dRel <= hiRel + margin) return cur
+        }
+        return (cur + raw) % n
+    }
+
     /**
      * Maps a stick angle (degrees, 0 = right, 90 = down, i.e. atan2(y, x)) to a
      * slot on a ring whose slot 0 sits at the top and slot indices grow clockwise.
@@ -172,7 +256,11 @@ class RingController(
     fun pointOuter(angleDeg: Float): Boolean {
         val n = items.size
         if (n == 0) return false
-        val next = RingMath.slotForAngle(angleDeg, n, outerIndex, marginRatio)
+        val next = if (page == Page.LETTERS && n >= 6) {
+            RingMath.slotForVisualAngle(angleDeg, n, outerIndex, marginRatio)
+        } else {
+            RingMath.slotForAngle(angleDeg, n, outerIndex, marginRatio)
+        }
         if (next == outerIndex) return false
         outerIndex = next
         return true
