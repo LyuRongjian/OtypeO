@@ -815,7 +815,6 @@ class RingKeyboardView(context: Context) : View(context) {
             0f
         }
 
-        drawBackdrop(canvas)
         var animating = drawOuterRing(canvas, bounce, now)
         animating = drawInnerRing(canvas, bounce, now) || animating
         drawCenter(canvas)
@@ -823,31 +822,6 @@ class RingKeyboardView(context: Context) : View(context) {
         drawCenterLongPressProgress(canvas, now)
 
         if (bounce > 0f || animating || centerLongPressStart > 0L) postInvalidateOnAnimation()
-    }
-
-    private fun drawBackdrop(canvas: Canvas) {
-        val haloR = outerR + dp(46f)
-        paint.style = Paint.Style.FILL
-        paint.shader = RadialGradient(
-            cx, cy, haloR,
-            intArrayOf(0xA60A0D16.toInt(), 0x590A0D16.toInt(), 0x000A0D16),
-            floatArrayOf(0.62f, 0.88f, 1f),
-            Shader.TileMode.CLAMP,
-        )
-        canvas.drawCircle(cx, cy, haloR, paint)
-        paint.shader = null
-
-        // Slightly darker band behind the outer bubbles for contrast.
-        paint.style = Paint.Style.STROKE
-        paint.strokeWidth = dp(44f)
-        paint.color = 0x380A0D16
-        canvas.drawCircle(cx, cy, outerR, paint)
-
-        // Ring track: hidden-slot dots sit on the same orbit as the big bubbles.
-        paint.style = Paint.Style.STROKE
-        paint.strokeWidth = dp(1.5f)
-        paint.color = 0x38FFFFFF
-        canvas.drawCircle(cx, cy, outerR, paint)
     }
 
     /** Draws the outer ring; returns true while the selection morph is still running. */
