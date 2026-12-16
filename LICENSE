@@ -1,13 +1,23 @@
-OtypeO Proprietary License — All Rights Reserved
+OtypeO Proprietary License / OtypeO 专有许可
+Copyright (c) 2026 LyuRongjian. All rights reserved. / 版权所有 (c) 2026 LyuRongjian，保留所有权利。
 
-Copyright (c) 2026 LyuRongjian. All rights reserved.
-
+This software, together with its source code, documentation, images and resource files (collectively, the "Software"), is the copyrighted work of LyuRongjian and is protected by copyright law.
 本软件及其源代码、文档、图片与资源文件（以下统称“本软件”）的著作权归 LyuRongjian 所有，受著作权法保护。
 
-1. 未经著作权人事先书面许可，任何个人或组织不得将本软件（含全部或部分）用于任何商业目的，包括但不限于销售、出租、付费服务、商业产品集成、商业推广，以及以此直接或间接获利。
-2. 未经著作权人事先书面许可，不得对本软件进行二次分发、再发布、再许可、出租、转让，或将其（含修改版、衍生作品及部分内容）上传至第三方平台、随产品分发或以其他方式提供给第三方，无论是否收费。
-3. 在非商业、非分发的个人使用场景下，允许个人查看、学习本软件，并在本地运行、编译本软件。
-4. 本软件按“现状”提供，不附带任何明示或默示的担保，包括但不限于适销性、特定用途适用性及不侵权担保；因使用本软件产生的任何直接或间接损失，著作权人不承担责任。
-5. 如需商用或二次分发授权，须事先联系著作权人并取得书面许可。
+1. Without the prior written permission of the copyright holder, no individual or organization may use the Software (in whole or in part) for any commercial purpose, including but not limited to sale, rental, paid services, integration into commercial products, commercial promotion, or any direct or indirect profit derived therefrom.
+未经著作权人事先书面许可，任何个人或组织不得将本软件（含全部或部分）用于任何商业目的，包括但不限于销售、出租、付费服务、商业产品集成、商业推广，以及以此直接或间接获利。
 
-（本许可条款不改变内置词典所依赖的第三方开源数据的许可以及 NOTICE.md 中的署名要求；第三方数据仅限其各自许可所允许的用途。）
+2. Without the prior written permission of the copyright holder, no secondary distribution, republication, sublicensing, rental, transfer, or provision of the Software (including modified versions, derivative works and any part of it) to any third party — whether by uploading to a third-party platform, distributing with a product, or by any other means — is permitted, whether or not for a fee.
+未经著作权人事先书面许可，不得对本软件进行二次分发、再发布、再许可、出租、转让，或将其（含修改版、衍生作品及部分内容）上传至第三方平台、随产品分发或以其他方式提供给第三方，无论是否收费。
+
+3. Individuals may view and study the Software and run or compile it locally solely for personal, non-commercial and non-distributing purposes.
+在非商业、非分发的个人使用场景下，允许个人查看、学习本软件，并在本地运行、编译本软件。
+
+4. THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE COPYRIGHT HOLDER BE LIABLE FOR ANY DIRECT OR INDIRECT LOSS ARISING FROM THE USE OF THE SOFTWARE.
+本软件按“现状”提供，不附带任何明示或默示的担保，包括但不限于适销性、特定用途适用性及不侵权担保；因使用本软件产生的任何直接或间接损失，著作权人不承担责任。
+
+5. Commercial use or secondary distribution requires prior written permission from the copyright holder.
+如需商用或二次分发授权，须事先联系著作权人并取得书面许可。
+
+This license does not alter the licenses of the third-party open-source data used by the bundled dictionary or the attribution requirements in NOTICE.md; such third-party data remains subject to the permissions of their respective licenses.
+本许可条款不改变内置词典所依赖的第三方开源数据的许可以及 NOTICE.md 中的署名要求；第三方数据仅限其各自许可所允许的用途。
