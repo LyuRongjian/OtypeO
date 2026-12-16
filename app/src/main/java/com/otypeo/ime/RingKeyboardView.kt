@@ -14,6 +14,7 @@ import android.view.InputDevice
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewConfiguration
 import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.cos
@@ -82,6 +83,18 @@ class RingKeyboardView(context: Context) : View(context) {
 // onto a petal and releasing on it invokes that petal's action.
     private var centerMenuOpen = false
     private var centerMenuTarget = -1
+    private var centerLongPressFired = false
+    /** Long-pressing the centre circle without sliding to a petal hides the keyboard. */
+    private val centerLongPressRunnable = Runnable {
+        if (!centerMenuOpen || centerMenuTarget >= 0) return@Runnable
+        centerLongPressFired = true
+        centerMenuOpen = false
+        centerMenuTarget = -1
+        touchPointerId = -1
+        onConfirmed()
+        dispatch(listOf(Command.Hide))
+        postInvalidateOnAnimation()
+    }
     private var prevHatAngle = -1f
 
     init {
@@ -278,8 +291,11 @@ class RingKeyboardView(context: Context) : View(context) {
                 if (controller.page == Page.LETTERS && r < centerR) {
                     centerMenuOpen = true
                     centerMenuTarget = -1
+                    centerLongPressFired = false
                     touchActive = false
                     touchPointerId = event.getPointerId(0)
+                    removeCallbacks(centerLongPressRunnable)
+                    postDelayed(centerLongPressRunnable, ViewConfiguration.getLongPressTimeout().toLong())
                     postInvalidateOnAnimation()
                     return true
                 }
@@ -302,7 +318,13 @@ class RingKeyboardView(context: Context) : View(context) {
                 if (centerMenuOpen) {
                     val idx = event.findPointerIndex(touchPointerId)
                     if (idx >= 0) {
-                        val next = centerMenuPetalAt(event.getX(idx), event.getY(idx))
+                        val ux = event.getX(idx)
+                        val uy = event.getY(idx)
+                        val next = centerMenuPetalAt(ux, uy)
+                        // Sliding towards a petal (or out of the centre circle) cancels long-press-to-hide.
+                        if (next >= 0 || hypot(ux - cx, uy - cy) > centerR) {
+                            removeCallbacks(centerLongPressRunnable)
+                        }
                         if (next != centerMenuTarget) {
                             centerMenuTarget = next
                             if (next >= 0) tickHaptic()
@@ -320,7 +342,12 @@ class RingKeyboardView(context: Context) : View(context) {
             }
 
             MotionEvent.ACTION_UP -> {
+                if (centerLongPressFired) {
+                    centerLongPressFired = false
+                    return true
+                }
                 if (centerMenuOpen) {
+                    removeCallbacks(centerLongPressRunnable)
                     val idx = event.findPointerIndex(touchPointerId)
                     val target = if (idx >= 0) centerMenuPetalAt(event.getX(idx), event.getY(idx)) else -1
                     centerMenuOpen = false
@@ -369,6 +396,8 @@ class RingKeyboardView(context: Context) : View(context) {
             }
 
             MotionEvent.ACTION_CANCEL -> {
+                removeCallbacks(centerLongPressRunnable)
+                centerLongPressFired = false
                 centerMenuOpen = false
                 centerMenuTarget = -1
                 touchActive = false
