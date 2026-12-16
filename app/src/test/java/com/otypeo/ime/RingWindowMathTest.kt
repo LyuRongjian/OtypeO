@@ -34,6 +34,19 @@ class RingWindowMathTest {
     }
 
     @Test
+    fun bubbleHitTestRejectsPointsOffTheBubble() {
+        // Circle centred at (100, 100) radius 40.
+        assertTrue(RingMath.isOnBubble(100f, 100f, 100f, 100f, 40f))
+        assertTrue(RingMath.isOnBubble(140f, 100f, 100f, 100f, 40f))
+        assertTrue(RingMath.isOnBubble(100f, 60f, 100f, 100f, 40f))
+        // Just outside the rim → not on the bubble.
+        org.junit.Assert.assertFalse(RingMath.isOnBubble(140.5f, 100f, 100f, 100f, 40f))
+        // Finger lifted inward/outward off the track → not on the bubble.
+        org.junit.Assert.assertFalse(RingMath.isOnBubble(100f, 150f, 100f, 100f, 40f))
+        org.junit.Assert.assertFalse(RingMath.isOnBubble(0f, 0f, 100f, 100f, 40f))
+    }
+
+    @Test
     fun visualAngleMapsBackToTheSameSlot() {
         val n = 30
         val step = 360f / n

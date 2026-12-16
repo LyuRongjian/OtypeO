@@ -291,9 +291,35 @@ class RingKeyboardView(context: Context) : View(context) {
                 val wasInner = touchInner
                 touchActive = false
                 touchPointerId = -1
-                if (idx >= 0) selectByTouch(event.getX(idx), event.getY(idx))
-                // Confirm on finger-up (抬手选择), not on touch-down.
-                if (wasInner) confirmInner() else confirmOuter()
+                if (idx < 0) {
+                    return true
+                }
+                val ux = event.getX(idx)
+                val uy = event.getY(idx)
+                // Confirm on finger-up (抬手选择) only when released on a visible
+                // bubble: hit that bubble's slot directly. Otherwise fall back to
+                // angle mapping (covers a flick that lands far from the window)
+                // and still require the finger to be on the newly selected bubble.
+                // Lifting anywhere off a bubble (rim, gap, outside) selects nothing.
+                val hitSlot = bubbleAt(ux, uy, wasInner)
+                if (hitSlot >= 0) {
+                    if (wasInner) {
+                        if (hitSlot != controller.innerIndex) {
+                            controller.selectInner(hitSlot)
+                            onNavigated(inner = true)
+                        }
+                    } else if (hitSlot != controller.outerIndex) {
+                        controller.selectOuter(hitSlot)
+                        onNavigated(inner = false)
+                    }
+                } else {
+                    selectByTouch(ux, uy)
+                }
+                if (hitSlot >= 0 || isTouchOnSelectedBubble(ux, uy)) {
+                    if (wasInner) confirmInner() else confirmOuter()
+                } else {
+                    postInvalidateOnAnimation()
+                }
                 return true
             }
 
@@ -309,6 +335,92 @@ class RingKeyboardView(context: Context) : View(context) {
     override fun performClick(): Boolean {
         super.performClick()
         return true
+    }
+
+    /**
+     * Slot index of the visible bubble whose drawn circle contains (x, y), or
+     * -1 when the point is not on any bubble. Mirrors the drawing geometry:
+     * letter dial uses the fanned window (big trio at 0/±21°, medium ±41°);
+     * other pages and the candidate ring use evenly spaced tapering bubbles.
+     */
+    private fun bubbleAt(x: Float, y: Float, inner: Boolean): Int {
+        var best = -1
+        var bestDist2 = Float.MAX_VALUE
+        fun test(slot: Int, bx: Float, by: Float, radius: Float) {
+            if (!RingMath.isOnBubble(x, y, bx, by, radius)) return
+            val d2 = (x - bx) * (x - bx) + (y - by) * (y - by)
+            if (d2 < bestDist2) {
+                bestDist2 = d2
+                best = slot
+            }
+        }
+        if (inner) {
+            val n = controller.candidates.size
+            if (n == 0) return -1
+            val sel = controller.innerIndex
+            val step = 360.0 / n
+            val base = innerBaseBubbleRadius()
+            for (i in 0 until n) {
+                val a = Math.toRadians(-90.0 + i * step)
+                val scale = sizeFactor(slotDistance(i, sel, n), INNER_MAX_SCALE, INNER_MIN_FRAC, INNER_TAU)
+                test(i, cx + innerR * cos(a).toFloat(), cy + innerR * sin(a).toFloat(), base * scale)
+            }
+            return best
+        }
+        val n = controller.items.size
+        if (n == 0) return -1
+        val sel = controller.outerIndex
+        if (controller.page == Page.LETTERS && n >= 6) {
+            val step = 360.0 / n
+            val baseAngle = -90.0 + sel * step
+            val bigR = letterBigBubbleRadius()
+            val smallR = bigR * WINDOW_NEIGHBOR2_FRAC
+            for (u in intArrayOf(0, 1, n - 1, 2, n - 2)) {
+                val slot = RingMath.floorModIndex(sel + u, n)
+                val a = Math.toRadians(baseAngle + RingMath.windowOffsetDeg(u, n))
+                val r = if (u == 2 || u == n - 2) smallR else bigR
+                test(slot, cx + outerR * cos(a).toFloat(), cy + outerR * sin(a).toFloat(), r)
+            }
+            return best
+        }
+        val step = 360.0 / n
+        val base = outerBaseBubbleRadius(n)
+        for (i in 0 until n) {
+            val a = Math.toRadians(-90.0 + i * step)
+            val scale = sizeFactor(slotDistance(i, sel, n), OUTER_LIST_MAX_SCALE, OUTER_MIN_FRAC, OUTER_TAU)
+            test(i, cx + outerR * cos(a).toFloat(), cy + outerR * sin(a).toFloat(), base * scale)
+        }
+        return best
+    }
+
+    /**
+     * True when (x, y) lies on the bubble currently highlighted, using the same
+     * centre and radius as drawing. Lifting off it (far from the track, outside
+     * the rim, between rings, ...) must not confirm anything.
+     */
+    private fun isTouchOnSelectedBubble(x: Float, y: Float): Boolean {
+        if (touchInner) {
+            val n = controller.candidates.size
+            if (n == 0) return false
+            val a = Math.toRadians(-90.0 + controller.innerIndex * 360.0 / n)
+            val bx = cx + innerR * cos(a).toFloat()
+            val by = cy + innerR * sin(a).toFloat()
+            val radius = innerBaseBubbleRadius() * INNER_MAX_SCALE
+            return RingMath.isOnBubble(x, y, bx, by, radius)
+        }
+        val n = controller.items.size
+        if (n == 0) return false
+        if (controller.page == Page.LETTERS && n >= 6) {
+            val a = Math.toRadians(-90.0 + controller.outerIndex * 360.0 / n)
+            val bx = cx + outerR * cos(a).toFloat()
+            val by = cy + outerR * sin(a).toFloat()
+            return RingMath.isOnBubble(x, y, bx, by, letterBigBubbleRadius())
+        }
+        val a = Math.toRadians(-90.0 + controller.outerIndex * 360.0 / n)
+        val bx = cx + outerR * cos(a).toFloat()
+        val by = cy + outerR * sin(a).toFloat()
+        val radius = outerBaseBubbleRadius(n) * OUTER_LIST_MAX_SCALE
+        return RingMath.isOnBubble(x, y, bx, by, radius)
     }
 
     /** Maps a touch point to a slot by its angle and moves the highlight there. */

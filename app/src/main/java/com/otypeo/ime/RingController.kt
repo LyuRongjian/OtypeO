@@ -146,6 +146,18 @@ object RingMath {
         if (count <= 0) return 0
         return ((index % count) + count) % count
     }
+
+    /**
+     * Whether a touch point (px, py) is on a bubble circle centred at (bx, by)
+     * with [radius]. Used for "release on a bubble to confirm": lifting the
+     * finger anywhere off the bubble cancels the touch instead of selecting.
+     */
+    fun isOnBubble(px: Float, py: Float, bx: Float, by: Float, radius: Float): Boolean {
+        if (radius <= 0f) return false
+        val dx = px - bx
+        val dy = py - by
+        return dx * dx + dy * dy <= radius * radius
+    }
 }
 
 /**
