@@ -1,21 +1,13 @@
-MIT License
+OtypeO Proprietary License — All Rights Reserved
 
-Copyright (c) 2026 LyuRongjian
+Copyright (c) 2026 LyuRongjian. All rights reserved.
 
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
+本软件及其源代码、文档、图片与资源文件（以下统称“本软件”）的著作权归 LyuRongjian 所有，受著作权法保护。
 
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
+1. 未经著作权人事先书面许可，任何个人或组织不得将本软件（含全部或部分）用于任何商业目的，包括但不限于销售、出租、付费服务、商业产品集成、商业推广，以及以此直接或间接获利。
+2. 未经著作权人事先书面许可，不得对本软件进行二次分发、再发布、再许可、出租、转让，或将其（含修改版、衍生作品及部分内容）上传至第三方平台、随产品分发或以其他方式提供给第三方，无论是否收费。
+3. 在非商业、非分发的个人使用场景下，允许个人查看、学习本软件，并在本地运行、编译本软件。
+4. 本软件按“现状”提供，不附带任何明示或默示的担保，包括但不限于适销性、特定用途适用性及不侵权担保；因使用本软件产生的任何直接或间接损失，著作权人不承担责任。
+5. 如需商用或二次分发授权，须事先联系著作权人并取得书面许可。
 
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
+（本许可条款不改变内置词典所依赖的第三方开源数据的许可以及 NOTICE.md 中的署名要求；第三方数据仅限其各自许可所允许的用途。）

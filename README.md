@@ -124,7 +124,11 @@ RingController (纯 Kotlin 状态机: 页面、拼音缓冲、候选、设置)
 python tools\build_dict.py <raw_dir> app\src\main\assets\dict.txt
 ```
 
-许可与署名详见 [NOTICE.md](NOTICE.md)。
+内置词典的第三方数据许可与署名详见 [NOTICE.md](NOTICE.md)。
+
+## 许可
+
+本项目为专有软件：**未经著作权人书面许可，禁止商用和二次分发**（包括再发布、再许可、上传至其他平台，或随商业产品分发）。仅允许个人在非商业、非分发场景下查看、学习并在本地运行/编译。完整条款见 [LICENSE](LICENSE)。
 
 ## 项目结构
 
