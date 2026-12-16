@@ -310,7 +310,15 @@ class RingKeyboardView(context: Context) : View(context) {
                 } else {
                     outerR * 0.82f
                 }
-                touchInner = controller.innerVisible && r < boundary
+                // Prefer an actual bubble hit so touching the inner half of an outer
+                // letter still counts as the outer ring when candidates are visible.
+                val outerHit = bubbleAt(x, y, false)
+                val innerHit = if (controller.innerVisible) bubbleAt(x, y, true) else -1
+                touchInner = when {
+                    outerHit >= 0 && innerHit < 0 -> false
+                    innerHit >= 0 && outerHit < 0 -> true
+                    else -> controller.innerVisible && r < boundary
+                }
                 touchActive = true
                 touchPointerId = event.getPointerId(0)
                 // Highlight follows the finger immediately, but nothing is committed yet.
@@ -1089,7 +1097,12 @@ class RingKeyboardView(context: Context) : View(context) {
 
         when (controller.page) {
             Page.LETTERS -> {
-                if (controller.isComposing) {
+                // While the finger is sliding on the outer ring, always preview the
+                // touched letter (with underline) in the centre — even when a pinyin
+                // composition / candidate page is currently shown there.
+                if (touchActive && !touchInner) {
+                    drawGhostPreview(canvas)
+                } else if (controller.isComposing) {
                     val display = controller.composing
                     val pages = controller.innerPageCount
                     if (controller.candidates.isEmpty()) {
