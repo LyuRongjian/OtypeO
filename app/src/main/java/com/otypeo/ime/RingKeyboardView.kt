@@ -510,10 +510,13 @@ class RingKeyboardView(context: Context) : View(context) {
         paint.color = 0x380A0D16
         canvas.drawCircle(cx, cy, outerR, paint)
 
-        // Ring tracks.
+        // Ring tracks: a tight dotted track for the hidden slots and a faint orbit track.
+        val dotR = outerR * DOT_RING_RATIO
         paint.style = Paint.Style.STROKE
         paint.strokeWidth = dp(1.5f)
-        paint.color = 0x30FFFFFF
+        paint.color = 0x38FFFFFF
+        canvas.drawCircle(cx, cy, dotR, paint)
+        paint.color = 0x1AFFFFFF
         canvas.drawCircle(cx, cy, outerR, paint)
     }
 
@@ -542,17 +545,21 @@ class RingKeyboardView(context: Context) : View(context) {
         // Draw far bubbles first and the selected bubble last, so overlapping
         // neighbours always sit behind the bigger bubbles closer to the selection.
         val order = (0 until n).sortedByDescending { slotDistance(it, sel, n) }
+        val dotR = outerR * DOT_RING_RATIO
         for (i in order) {
             if (i == sel) continue
             val a = Math.toRadians(-90.0 + i * step)
-            val x = cx + outerR * cos(a).toFloat()
-            val y = cy + outerR * sin(a).toFloat()
+            val cosA = cos(a).toFloat()
+            val sinA = sin(a).toFloat()
             if (windowed && slotDistance(i, sel, n) > WINDOW_NEIGHBORS) {
+                // Hidden slots collapse into small dots packed on the tighter dot track.
                 paint.style = Paint.Style.FILL
                 paint.color = 0x66FFFFFF
-                canvas.drawCircle(x, y, dp(2.6f), paint)
+                canvas.drawCircle(cx + dotR * cosA, cy + dotR * sinA, dp(2.4f), paint)
                 continue
             }
+            val x = cx + outerR * cosA
+            val y = cy + outerR * sinA
             val item = items[i]
             val b = if (!bounceInner && bounceIndex == i) bounce else 0f
             val scale = currentSize(
@@ -573,7 +580,7 @@ class RingKeyboardView(context: Context) : View(context) {
                 selected = false, bounce = b,
                 fill = fill, selectedFill = COLOR_ACCENT,
                 textColor = textColor, selectedTextColor = COLOR_DARK,
-                alpha = dim, labelWidthFactor = if (windowed) 1.0f else 1.62f,
+                alpha = dim, labelWidthFactor = if (windowed) 0.72f else 1.62f,
             )
         }
         // Selected bubble on top of everything.
@@ -830,10 +837,12 @@ class RingKeyboardView(context: Context) : View(context) {
 
     companion object {
         // ---- shared ring geometry (also used by OtypeoImeService to size/locate the overlay) ----
-        /** Outer ring radius as a fraction of the shorter screen side. */
-        const val OUTER_RADIUS_FRACTION = 0.185f
+        /** Outer ring (bubble orbit) radius as a fraction of the shorter screen side. */
+        const val OUTER_RADIUS_FRACTION = 0.19f
         /** Upper bound for the outer ring radius, in dp. */
-        const val OUTER_RADIUS_MAX_DP = 74f
+        const val OUTER_RADIUS_MAX_DP = 76f
+        /** Hidden-slot dots are drawn on a tighter inner circle at this fraction of the orbit. */
+        const val DOT_RING_RATIO = 0.80f
         /** Inner candidate ring radius relative to the outer ring. */
         const val INNER_RATIO = 0.62f
         /** Extra half-size around the outer ring that the overlay window must cover (dp). */
@@ -841,9 +850,9 @@ class RingKeyboardView(context: Context) : View(context) {
 
         // Size taper: selected bubble + immediate left/right neighbours share maxScale
         // (three big bubbles, slightly overlapping like a tight cluster); the labels
-        // stay clear because the selected bubble is drawn last, on top. Slots further
-        // away shrink fast.
-        const val OUTER_MAX_SCALE = 1.40f
+        // stay clear because the selected bubble is drawn last, on top and wide
+        // labels are squeezed a little. Slots further away shrink fast.
+        const val OUTER_MAX_SCALE = 1.57f
         const val OUTER_MIN_FRAC = 0.30f
         const val OUTER_TAU = 1.6f
         const val OUTER_BASE_MAX_DP = 17f
