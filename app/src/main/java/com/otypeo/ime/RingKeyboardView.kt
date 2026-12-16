@@ -980,7 +980,7 @@ class RingKeyboardView(context: Context) : View(context) {
         while (remaining > 0f) {
             val h = min(remaining, 1f / 120f)
             val disp = (letterTargetPos - letterDisplayPos).coerceIn(-2.5f, 2.5f)
-            val accel = 196f * disp - 14f * letterVel
+            val accel = 64f * disp - 8.32f * letterVel
             letterVel = (letterVel + accel * h).coerceIn(-16f, 16f)
             letterDisplayPos += letterVel * h
             remaining -= h
@@ -1044,7 +1044,8 @@ class RingKeyboardView(context: Context) : View(context) {
             b.accent = accentWeight
             b.accentFill = accentFill
             b.fill = blendColor(baseFill, accentFill, accentWeight)
-            b.textColor = blendColor(baseText, COLOR_DARK, accentWeight)
+            val textWeight = Math.pow(accentWeight.toDouble(), 0.62).toFloat()
+            b.textColor = blendColor(baseText, COLOR_DARK, textWeight)
             b.bounce = if (!bounceInner && bounceIndex == i) bounce else 0f
             val grow = ((radius - dotR) / (smallR - dotR).coerceAtLeast(1f)).coerceIn(0f, 1f)
             val labelFade = when {
@@ -1093,6 +1094,10 @@ class RingKeyboardView(context: Context) : View(context) {
                 }
             }
         }
+
+        // The highlight itself is sticky goo: while transferring between two slots it
+// visibly pulls a glossy viscous strand between a shrinking blob and a growing one.
+        drawAccentGooTransfer(canvas, count)
 
         // Labels stay upright and un-deformed above the goo.
         for (pass in 0..1) {
@@ -1229,6 +1234,99 @@ class RingKeyboardView(context: Context) : View(context) {
         paint.shader = null
     }
 
+    /**
+     * Draws the glossy "taffy pull" of the selection highlight itself. Given the
+     * two bubbles sharing highlight weight (the active one and the one it is
+     * being pulled towards), it renders a shrinking blob, a growing blob, and a
+     * curved, pinched strand between them that thins to a thread before snapping.
+     */
+    private fun drawAccentGooTransfer(canvas: Canvas, count: Int) {
+        var ia = -1
+        var ib = -1
+        var wa = 0f
+        var wb = 0f
+        for (k in 0 until count) {
+            val w = gooBubbles[k].accent
+            if (w <= 0.025f) continue
+            if (w > wa) {
+                ib = ia; wb = wa
+                ia = k; wa = w
+            } else if (w > wb) {
+                ib = k; wb = w
+            }
+        }
+        if (ia < 0 || ib < 0 || wb <= 0.025f) return
+        val bA = gooBubbles[ia]
+        val bB = gooBubbles[ib]
+        val rA = bA.radius * (1f + 0.08f * bA.bounce) * Math.pow(wa.toDouble(), 0.70).toFloat()
+        val rB = bB.radius * (1f + 0.08f * bB.bounce) * Math.pow(wb.toDouble(), 0.70).toFloat()
+        val baseR = min(bA.radius, bB.radius)
+
+        // Curved centre line bulging slightly outward along the ring arc.
+        val dx = bB.x - bA.x
+        val dy = bB.y - bA.y
+        val midX = (bA.x + bB.x) * 0.5f
+        val midY = (bA.y + bB.y) * 0.5f
+        var rx = midX - cx
+        var ry = midY - cy
+        val rl = hypot(rx, ry)
+        if (rl > 0.001f) { rx /= rl; ry /= rl }
+        val ctrlX = midX + rx * baseR * 0.44f
+        val ctrlY = midY + ry * baseR * 0.44f
+
+        // Neck half-width swells in the middle of the transfer, then stretches
+        // thin as one blob drains into the other.
+        val shared = (4f * wa * wb).coerceIn(0f, 1f)
+        val neckHalf = baseR * 0.34f * Math.pow(shared.toDouble(), 0.72).toFloat()
+
+        val samples = 14
+        val path = gooPath
+        path.reset()
+        // Upper edge then lower edge reversed -> closed ribbon.
+        val ux = FloatArray(samples + 1)
+        val uy = FloatArray(samples + 1)
+        val lx = FloatArray(samples + 1)
+        val ly = FloatArray(samples + 1)
+        for (s in 0..samples) {
+            val t = s.toFloat() / samples
+            val it = 1f - t
+            val px = it * it * bA.x + 2f * it * t * ctrlX + t * t * bB.x
+            val py = it * it * bA.y + 2f * it * t * ctrlY + t * t * bB.y
+            // derivative of quadratic bezier
+            val tx = 2f * it * (ctrlX - bA.x) + 2f * t * (bB.x - ctrlX)
+            val ty = 2f * it * (ctrlY - bA.y) + 2f * t * (bB.y - ctrlY)
+            val tl = hypot(tx, ty).coerceAtLeast(0.001f)
+            val nx = -ty / tl
+            val ny = tx / tl
+            val pin = abs(2f * t - 1f)
+            val half = neckHalf * (0.82f + 0.26f * pin * pin)
+            ux[s] = px + nx * half
+            uy[s] = py + ny * half
+            lx[s] = px - nx * half
+            ly[s] = py - ny * half
+        }
+        path.moveTo(ux[0], uy[0])
+        for (s in 1..samples) path.lineTo(ux[s], uy[s])
+        for (s in samples downTo 0) path.lineTo(lx[s], ly[s])
+        path.close()
+
+        // Slightly brighter accent than the tinted bubble body so the wet strand reads clearly.
+        val colA = withAlpha(bA.accentFill, 248)
+        val colB = withAlpha(bB.accentFill, 248)
+        paint.style = Paint.Style.FILL
+        paint.color = Color.WHITE
+        paint.alpha = 255
+        paint.shader = LinearGradient(
+            bA.x, bA.y, bB.x, bB.y,
+            intArrayOf(colA, colB), null, Shader.TileMode.CLAMP,
+        )
+        canvas.drawPath(path, paint)
+        // Round drained / bulging blobs on top of the ribbon ends.
+        if (rA > 0.5f) canvas.drawCircle(bA.x, bA.y, rA, paint)
+        if (rB > 0.5f) canvas.drawCircle(bB.x, bB.y, rB, paint)
+        paint.shader = null
+    }
+
     private fun blendColor(c1: Int, c2: Int, t: Float): Int {
         val u = t.coerceIn(0f, 1f)
         val a = (Color.alpha(c1) + (Color.alpha(c2) - Color.alpha(c1)) * u).toInt().coerceIn(0, 255)
@@ -1306,7 +1404,8 @@ class RingKeyboardView(context: Context) : View(context) {
             b.accent = accentWeight
             b.accentFill = COLOR_CYAN
             b.fill = blendColor(COLOR_CANDIDATE, COLOR_CYAN, accentWeight)
-            b.textColor = blendColor(COLOR_TEXT, COLOR_DARK, accentWeight)
+            val textWeight = Math.pow(accentWeight.toDouble(), 0.62).toFloat()
+            b.textColor = blendColor(COLOR_TEXT, COLOR_DARK, textWeight)
             b.bounce = bPulse
             b.labelAlpha = max(0.62f, b.opacity)
         }
@@ -1335,6 +1434,8 @@ class RingKeyboardView(context: Context) : View(context) {
                 }
             }
         }
+        // Sticky highlight transfer for the candidate ring as well.
+        drawAccentGooTransfer(canvas, count)
         for (pass in 0..1) {
             for (k in 0 until count) {
                 val b = gooBubbles[k]
