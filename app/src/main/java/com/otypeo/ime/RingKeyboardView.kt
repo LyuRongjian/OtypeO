@@ -3,7 +3,9 @@ package com.otypeo.ime
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.LinearGradient
 import android.graphics.Paint
+import android.graphics.Path
 import android.graphics.RadialGradient
 import android.graphics.RectF
 import android.graphics.Shader
@@ -40,6 +42,7 @@ class RingKeyboardView(context: Context) : View(context) {
     private fun dp(v: Float) = v * density
 
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val gooPath = Path()
     private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         textAlign = Paint.Align.CENTER
     }
@@ -71,6 +74,31 @@ class RingKeyboardView(context: Context) : View(context) {
     private var innerMorphTo = -1
     private var innerMorphStart = 0L
     private var innerMorphPage = -1
+
+    // Gooey liquid dial (letters page): continuous unwrapped selection position driven by
+    // an under-damped spring, so bubbles glide, stretch and connect like viscous droplets.
+    private var letterDialReady = false
+    private var letterTargetSel = -1
+    private var letterTargetPos = 0f
+    private var letterDisplayPos = 0f
+    private var letterVel = 0f
+    private var letterAnimTime = 0L
+    private var letterMotion = 0f // 0..1 how actively the dial is moving (for goo bridges)
+    private val gooBubbles = Array(12) { GooBubble() }
+
+    private class GooBubble {
+        var itemIndex = 0
+        var x = 0f
+        var y = 0f
+        var radius = 0f
+        var fill = 0
+        var accentFill = 0
+        var textColor = 0
+        var opacity = 1f
+        var labelAlpha = 1f
+        var accent = 0f
+        var bounce = 0f
+    }
     private val morphDuration = 170L
 
     // Rotary-style touch drag state. The choice is confirmed on finger-up,
@@ -832,9 +860,13 @@ class RingKeyboardView(context: Context) : View(context) {
 
         val sel = controller.outerIndex
         if (controller.page == Page.LETTERS && n >= 6) {
-            drawLetterDial(canvas, bounce, items, n, sel)
-            return false
+            return drawLetterDial(canvas, bounce, items, n, sel, now)
         }
+        // Leaving the letters page clears the goo dial state so it re-seeds on return.
+        letterDialReady = false
+        letterTargetSel = -1
+        letterVel = 0f
+        letterMotion = 0f
 
         if (sel != outerMorphTo) {
             outerMorphFrom = if (outerMorphTo < 0) sel else outerMorphTo
@@ -903,53 +935,307 @@ class RingKeyboardView(context: Context) : View(context) {
     }
 
     /**
-     * Letter dial: the selected slot and its ±2 neighbours are spread out on the
-     * orbit (0°, ±21°, ±41°) so the three big bubbles (selected + immediate
-     * neighbours) have room to grow; the 25 hidden slots are packed as small dots
-     * on the same orbit, ~11° apart.
+     * Letter dial drawn as viscous goo droplets. The digitized window layout is
+     * interpolated from a continuous selection position driven by an under-damped
+     * spring, so switching selection makes the window glide, overshoot and settle.
+     * While moving, adjacent bubbles stretch along the orbit, highlight colour
+     * blends old→new, and near-touching droplets pull a concave liquid neck between
+     * them (World-of-Goo style) that thins as the gaps open.
      */
-    private fun drawLetterDial(canvas: Canvas, bounce: Float, items: List<RingItem>, n: Int, sel: Int) {
+    private fun drawLetterDial(
+        canvas: Canvas, bounce: Float, items: List<RingItem>, n: Int, sel: Int, now: Long,
+    ): Boolean {
         val step = 360.0 / n
-        val baseAngle = -90.0 + sel * step
-        val offset = (0 until n).map { RingMath.windowOffsetDeg(it, n) }
         val bigR = letterBigBubbleRadius()
         val smallR = bigR * WINDOW_NEIGHBOR2_FRAC
+        val dotR = dp(2.4f)
 
-        // Hidden slots: dots on the same orbit, packed into the remaining arc.
+        if (!letterDialReady) {
+            letterDialReady = true
+            letterTargetSel = sel
+            letterTargetPos = sel.toFloat()
+            letterDisplayPos = sel.toFloat()
+            letterVel = 0f
+            letterAnimTime = now
+        } else if (sel != letterTargetSel) {
+            val cur = RingMath.floorModIndex(letterTargetSel, n)
+            var delta = (sel - cur).toFloat()
+            if (delta > n / 2f) delta -= n
+            if (delta < -n / 2f) delta += n
+            letterTargetPos += delta
+            letterTargetSel = sel
+            // Big absolute jumps (e.g. joystick pointing across the dial) snap so the
+            // visual stays responsive; neighbouring steps always animate as goo.
+            if (abs(delta) > 4.5f) {
+                letterDisplayPos = letterTargetPos
+                letterVel = 0f
+                letterAnimTime = now
+            }
+        }
+
+        val last = letterAnimTime
+        letterAnimTime = now
+        val dt = if (last > 0L) ((now - last).coerceIn(0L, 50L)).toFloat() / 1000f else 1f / 60f
+        var remaining = dt
+        while (remaining > 0f) {
+            val h = min(remaining, 1f / 120f)
+            val disp = (letterTargetPos - letterDisplayPos).coerceIn(-2.5f, 2.5f)
+            val accel = 196f * disp - 14f * letterVel
+            letterVel = (letterVel + accel * h).coerceIn(-16f, 16f)
+            letterDisplayPos += letterVel * h
+            remaining -= h
+        }
+        if (abs(letterTargetPos - letterDisplayPos) < 0.0005f && abs(letterVel) < 0.002f) {
+            letterDisplayPos = letterTargetPos
+            letterVel = 0f
+        }
+        val animating = abs(letterTargetPos - letterDisplayPos) > 0.001f || abs(letterVel) > 0.02f
+        val motion = (abs(letterVel) * 0.55f).coerceIn(0f, 1f)
+        letterMotion = motion
+        val stretch = (letterVel * 0.022f).coerceIn(-0.16f, 0.16f)
+
+        val baseInt = kotlin.math.floor(letterDisplayPos).toInt()
+        val frac = (letterDisplayPos - baseInt).coerceIn(0f, 1f)
+        val selA = RingMath.floorModIndex(baseInt, n)
+        val selB = RingMath.floorModIndex(baseInt + 1, n)
+
         paint.style = Paint.Style.FILL
         paint.color = 0x66FFFFFF
-        val dotR = dp(2.4f)
-        for (u in 3 until n - 2) {
-            val a = Math.toRadians(baseAngle + offset[u])
-            canvas.drawCircle(cx + outerR * cos(a).toFloat(), cy + outerR * sin(a).toFloat(), dotR, paint)
-        }
+        var count = 0
+        val stA = FloatArray(3)
+        val stB = FloatArray(3)
+        for (i in 0 until n) {
+            letterSlotState(selA, i, n, step, bigR, smallR, dotR, stA)
+            letterSlotState(selB, i, n, step, bigR, smallR, dotR, stB)
+            var dAng = stB[0] - stA[0]
+            while (dAng > 180f) dAng -= 360f
+            while (dAng < -180f) dAng += 360f
+            val angle = stA[0] + dAng * frac
+            val radius = stA[1] + (stB[1] - stA[1]) * frac
+            val opacity = stA[2] + (stB[2] - stA[2]) * frac
+            val rad = Math.toRadians(angle.toDouble())
+            val x = cx + outerR * cos(rad).toFloat()
+            val y = cy + outerR * sin(rad).toFloat()
 
-        // Draw the ±2 bubbles first, then the ±1 neighbours, then the selected one on top.
-        val drawOrder = intArrayOf(n - 2, 2, n - 1, 1, 0)
-        for (u in drawOrder) {
-            val i = RingMath.floorModIndex(sel + u, n)
-            val a = Math.toRadians(baseAngle + offset[u])
-            val x = cx + outerR * cos(a).toFloat()
-            val y = cy + outerR * sin(a).toFloat()
-            val item = items[i]
-            val selected = u == 0
-            val radius = if (u == 2 || u == n - 2) smallR else bigR
-            val b = if (!bounceInner && bounceIndex == i) bounce else 0f
-
-            var fill = if (item.functionKey) COLOR_FUNC else COLOR_PANEL
-            var textColor = if (item.functionKey) COLOR_FUNC_TEXT else COLOR_TEXT
-            if (item.action == RingAction.SHIFT && controller.shift && !selected) {
-                fill = COLOR_SHIFT_ON
-                textColor = COLOR_ACCENT
+            if (radius <= dotR * 1.02f) {
+                canvas.drawCircle(x, y, dotR, paint)
+                continue
             }
-            drawBubble(
-                canvas = canvas, x = x, y = y, radius = radius, label = item.label,
-                selected = selected, bounce = b,
-                fill = fill, selectedFill = if (item.functionKey) COLOR_ACCENT_FUNC else COLOR_ACCENT,
-                textColor = textColor, selectedTextColor = COLOR_DARK,
-                alpha = if (selected || u == 1 || u == n - 1) 1f else 0.88f,
-            )
+            if (opacity <= 0.02f || count >= gooBubbles.size) continue
+            val b = gooBubbles[count++]
+            val item = items[i]
+            val accentWeight = when {
+                i == selA -> 1f - frac
+                i == selB -> frac
+                else -> 0f
+            }.coerceIn(0f, 1f)
+            val accentFill = if (item.functionKey) COLOR_ACCENT_FUNC else COLOR_ACCENT
+            var baseFill = if (item.functionKey) COLOR_FUNC else COLOR_PANEL
+            var baseText = if (item.functionKey) COLOR_FUNC_TEXT else COLOR_TEXT
+            if (item.action == RingAction.SHIFT && controller.shift) {
+                baseFill = COLOR_SHIFT_ON
+                baseText = COLOR_ACCENT
+            }
+            b.itemIndex = i
+            b.x = x
+            b.y = y
+            b.radius = radius
+            b.opacity = opacity.coerceIn(0f, 1f)
+            b.accent = accentWeight
+            b.accentFill = accentFill
+            b.fill = blendColor(baseFill, accentFill, accentWeight)
+            b.textColor = blendColor(baseText, COLOR_DARK, accentWeight)
+            b.bounce = if (!bounceInner && bounceIndex == i) bounce else 0f
+            val grow = ((radius - dotR) / (smallR - dotR).coerceAtLeast(1f)).coerceIn(0f, 1f)
+            val labelFade = when {
+                grow <= 0.55f -> 0f
+                grow >= 0.95f -> 1f
+                else -> {
+                    val q = (grow - 0.55f) / 0.40f
+                    q * q * (3f - 2f * q)
+                }
+            }
+            b.labelAlpha = (b.opacity * labelFade).coerceIn(0f, 1f)
         }
+
+        val angleOf = FloatArray(count)
+        for (k in 0 until count) {
+            val b = gooBubbles[k]
+            angleOf[k] = Math.toDegrees(atan2((b.y - cy).toDouble(), (b.x - cx).toDouble())).toFloat()
+        }
+
+        // Draw non-highlighted droplet bodies first, accent droplet last.
+        for (pass in 0..1) {
+            for (k in 0 until count) {
+                val b = gooBubbles[k]
+                if ((pass == 1) != (b.accent > 0.5f)) continue
+                drawGooBubbleBody(
+                    canvas, b.x, b.y, b.radius, b.fill, b.accentFill, b.opacity,
+                    b.accent, stretch, angleOf[k] + 90f, b.bounce,
+                )
+            }
+        }
+
+        // Liquid necks sit on top of the droplet bodies (covering their facing rims)
+        // and behind the labels: neighbouring droplets fuse with a concave waist that
+        // stretches and snaps as the spring moves them apart.
+        if (motion > 0.02f && count >= 2) {
+            val maxGap = bigR * 0.55f
+            for (i in 0 until count) {
+                for (j in i + 1 until count) {
+                    val b1 = gooBubbles[i]
+                    val b2 = gooBubbles[j]
+                    if (b1.opacity < 0.15f || b2.opacity < 0.15f) continue
+                    val d = hypot(b2.x - b1.x, b2.y - b1.y)
+                    if (d > b1.radius + b2.radius + maxGap) continue
+                    if (d < abs(b1.radius - b2.radius) + 1f) continue
+                    drawGooBridge(canvas, b1, b2, motion, maxGap)
+                }
+            }
+        }
+
+        // Labels stay upright and un-deformed above the goo.
+        for (pass in 0..1) {
+            for (k in 0 until count) {
+                val b = gooBubbles[k]
+                if ((pass == 1) != (b.accent > 0.5f)) continue
+                drawGooBubbleLabel(
+                    canvas, b.x, b.y, b.radius * (1f + 0.08f * b.bounce),
+                    items[b.itemIndex].label, b.textColor, b.labelAlpha, b.accent > 0.5f,
+                )
+            }
+        }
+        return animating
+    }
+
+    /** Fills [out] with [angleDeg, radius, labelAlpha] for slot [i] in an integer-selection layout. */
+    private fun letterSlotState(
+        sel: Int, i: Int, n: Int, step: Double, bigR: Float, smallR: Float, dotR: Float, out: FloatArray,
+    ) {
+        val u = RingMath.floorModIndex(i - sel, n)
+        val base = (-90.0 + sel * step).toFloat()
+        val off: Float
+        val r: Float
+        val alpha: Float
+        when (u) {
+            0 -> { off = 0f; r = bigR; alpha = 1f }
+            1 -> { off = RingMath.WINDOW_SPREAD_1.toFloat(); r = bigR; alpha = 1f }
+            n - 1 -> { off = -RingMath.WINDOW_SPREAD_1.toFloat(); r = bigR; alpha = 1f }
+            2 -> { off = RingMath.WINDOW_SPREAD_2.toFloat(); r = smallR; alpha = 0.88f }
+            n - 2 -> { off = -RingMath.WINDOW_SPREAD_2.toFloat(); r = smallR; alpha = 0.88f }
+            else -> {
+                var o = RingMath.windowOffsetDeg(u, n).toFloat()
+                if (o > 180f) o -= 360f
+                off = o
+                r = dotR
+                alpha = 0f
+            }
+        }
+        out[0] = base + off
+        out[1] = r
+        out[2] = alpha
+    }
+
+    /** Draws a droplet body as a slightly deformable oval (no label). */
+    private fun drawGooBubbleBody(
+        canvas: Canvas, x: Float, y: Float, radius: Float,
+        fill: Int, accentFill: Int, opacity: Float,
+        accent: Float, stretch: Float, tangentDeg: Float, bounce: Float,
+    ) {
+        val r = radius * (1f + 0.08f * bounce)
+        val a = opacity.coerceIn(0f, 1f)
+        if (a <= 0.01f) return
+
+        canvas.save()
+        canvas.rotate(tangentDeg, x, y)
+        canvas.scale(1f + stretch, 1f - stretch * 0.45f, x, y)
+        val glow = if (accent > 0.72f) (accent - 0.72f) / 0.28f else 0f
+        if (glow > 0.02f) {
+            paint.style = Paint.Style.STROKE
+            paint.strokeWidth = dp(3f)
+            paint.color = withAlpha(accentFill, (0x66 * glow * a).toInt().coerceIn(0, 255))
+            canvas.drawCircle(x, y, r + dp(4f), paint)
+        }
+        paint.style = Paint.Style.FILL
+        paint.color = withAlpha(fill, (Color.alpha(fill) * a).toInt().coerceIn(0, 255))
+        canvas.drawCircle(x, y, r, paint)
+        paint.style = Paint.Style.STROKE
+        paint.strokeWidth = dp(1f)
+        paint.color = withAlpha(0xFFFFFF, (0x38 * a).toInt().coerceIn(0, 255))
+        canvas.drawCircle(x, y, r, paint)
+        canvas.restore()
+    }
+
+    /** Upright label drawn above the goo layer. */
+    private fun drawGooBubbleLabel(
+        canvas: Canvas, x: Float, y: Float, r: Float, label: String,
+        textColor: Int, labelAlpha: Float, bold: Boolean,
+    ) {
+        if (labelAlpha <= 0.01f) return
+        textPaint.typeface = if (bold) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+        textPaint.textSize = 100f
+        val measured = textPaint.measureText(label).coerceAtLeast(1f)
+        val byWidth = r * 1.62f * 100f / measured
+        val textSize = min(r * 1.05f, byWidth)
+        drawTextCentered(
+            canvas, label, x, y, textSize,
+            withAlpha(textColor, (Color.alpha(textColor) * labelAlpha).toInt().coerceIn(0, 255)),
+            bold,
+        )
+    }
+
+    /** Concave liquid meniscus between two nearby bubbles, gradient-blended by their fills. */
+    private fun drawGooBridge(canvas: Canvas, b1: GooBubble, b2: GooBubble, strength: Float, maxGap: Float) {
+        val dx = b2.x - b1.x
+        val dy = b2.y - b1.y
+        val d = hypot(dx, dy)
+        if (d <= 0.5f) return
+        val r1 = b1.radius
+        val r2 = b2.radius
+        val gap = d - r1 - r2
+        val theta = atan2(dy.toDouble(), dx.toDouble())
+        val gapC = (gap / maxGap).coerceIn(0f, 1f)
+        val beta = Math.toRadians(62.0 - 20.0 * gapC)
+        val pull = min(r1, r2) * (0.55f - 0.42f * gapC)
+        val x1t = b1.x + r1 * cos(theta - beta).toFloat()
+        val y1t = b1.y + r1 * sin(theta - beta).toFloat()
+        val x1b = b1.x + r1 * cos(theta + beta).toFloat()
+        val y1b = b1.y + r1 * sin(theta + beta).toFloat()
+        val x2t = b2.x + r2 * cos(theta + Math.PI + beta).toFloat()
+        val y2t = b2.y + r2 * sin(theta + Math.PI + beta).toFloat()
+        val x2b = b2.x + r2 * cos(theta + Math.PI - beta).toFloat()
+        val y2b = b2.y + r2 * sin(theta + Math.PI - beta).toFloat()
+        val mx = (b1.x + b2.x) * 0.5f
+        val my = (b1.y + b2.y) * 0.5f
+        val nx = -sin(theta).toFloat()
+        val ny = cos(theta).toFloat()
+        gooPath.reset()
+        gooPath.moveTo(x1t, y1t)
+        gooPath.quadTo(mx - nx * pull, my - ny * pull, x2t, y2t)
+        gooPath.lineTo(x2b, y2b)
+        gooPath.quadTo(mx + nx * pull, my + ny * pull, x1b, y1b)
+        gooPath.close()
+
+        val visibility = (strength * 4f).coerceIn(0f, 1f)
+        val a1 = (Color.alpha(b1.fill) * b1.opacity * visibility).toInt().coerceIn(0, 255)
+        val a2 = (Color.alpha(b2.fill) * b2.opacity * visibility).toInt().coerceIn(0, 255)
+        paint.style = Paint.Style.FILL
+        paint.shader = LinearGradient(
+            b1.x, b1.y, b2.x, b2.y,
+            intArrayOf(withAlpha(b1.fill, a1), withAlpha(b2.fill, a2)),
+            null, Shader.TileMode.CLAMP,
+        )
+        canvas.drawPath(gooPath, paint)
+        paint.shader = null
+    }
+
+    private fun blendColor(c1: Int, c2: Int, t: Float): Int {
+        val u = t.coerceIn(0f, 1f)
+        val a = (Color.alpha(c1) + (Color.alpha(c2) - Color.alpha(c1)) * u).toInt().coerceIn(0, 255)
+        val r = (Color.red(c1) + (Color.red(c2) - Color.red(c1)) * u).toInt().coerceIn(0, 255)
+        val g = (Color.green(c1) + (Color.green(c2) - Color.green(c1)) * u).toInt().coerceIn(0, 255)
+        val b = (Color.blue(c1) + (Color.blue(c2) - Color.blue(c1)) * u).toInt().coerceIn(0, 255)
+        return Color.argb(a, r, g, b)
     }
 
     /** Big-bubble radius on the letter dial: sized from the spread chord so the trio just touch. */
@@ -984,40 +1270,80 @@ class RingKeyboardView(context: Context) : View(context) {
         paint.color = 0x404DD0E1
         canvas.drawCircle(cx, cy, innerR, paint)
 
-        val order = (0 until n).sortedByDescending { slotDistance(it, sel, n) }
-        for (i in order) {
-            if (i == sel) continue
+        // Liquid selection hand-off: the cyan highlight stretches from old to new
+        // candidate, elastically deforming nearby droplets while they resize.
+        val rawP = if (innerMorphStart <= 0L) 1f else ((now - innerMorphStart).toFloat() / morphDuration).coerceIn(0f, 1f)
+        val motion = (4f * rawP * (1f - rawP)).coerceIn(0f, 1f)
+        var dir = (innerMorphTo - innerMorphFrom).toFloat()
+        if (dir > n / 2f) dir -= n
+        if (dir < -n / 2f) dir += n
+        val stretch = (if (dir >= 0f) 1f else -1f) * 0.11f * motion
+
+        var count = 0
+        for (i in 0 until n) {
             val a = Math.toRadians(-90.0 + i * step)
             val x = cx + innerR * cos(a).toFloat()
             val y = cy + innerR * sin(a).toFloat()
-            val b = if (bounceInner && bounceIndex == i) bounce else 0f
+            val bPulse = if (bounceInner && bounceIndex == i) bounce else 0f
             val scale = currentSize(
                 i, n, sel, innerMorphFrom, innerMorphTo, t,
                 INNER_MAX_SCALE, INNER_MIN_FRAC, INNER_TAU,
             )
             val radius = base * scale
             val dim = (0.58f + 0.42f * (scale / INNER_MAX_SCALE)).coerceIn(0.58f, 1f)
-            drawBubble(
-                canvas = canvas, x = x, y = y, radius = radius, label = cands[i],
-                selected = false, bounce = b,
-                fill = COLOR_CANDIDATE, selectedFill = COLOR_CYAN,
-                textColor = COLOR_TEXT, selectedTextColor = COLOR_DARK,
-                alpha = dim,
-            )
+            val accentWeight = when {
+                innerMorphFrom == innerMorphTo -> if (i == sel) 1f else 0f
+                i == innerMorphFrom -> 1f - t
+                i == innerMorphTo -> t
+                else -> 0f
+            }.coerceIn(0f, 1f)
+            val b = gooBubbles[count++]
+            b.itemIndex = i
+            b.x = x
+            b.y = y
+            b.radius = radius
+            b.opacity = max(dim, accentWeight)
+            b.accent = accentWeight
+            b.accentFill = COLOR_CYAN
+            b.fill = blendColor(COLOR_CANDIDATE, COLOR_CYAN, accentWeight)
+            b.textColor = blendColor(COLOR_TEXT, COLOR_DARK, accentWeight)
+            b.bounce = bPulse
+            b.labelAlpha = max(0.62f, b.opacity)
         }
-        run {
-            val i = sel
-            val a = Math.toRadians(-90.0 + i * step)
-            val x = cx + innerR * cos(a).toFloat()
-            val y = cy + innerR * sin(a).toFloat()
-            val b = if (bounceInner && bounceIndex == i) bounce else 0f
-            drawBubble(
-                canvas = canvas, x = x, y = y, radius = base * INNER_MAX_SCALE, label = cands[i],
-                selected = true, bounce = b,
-                fill = COLOR_CANDIDATE, selectedFill = COLOR_CYAN,
-                textColor = COLOR_TEXT, selectedTextColor = COLOR_DARK,
-                alpha = 1f,
-            )
+
+        for (pass in 0..1) {
+            for (k in 0 until count) {
+                val b = gooBubbles[k]
+                if ((pass == 1) != (b.accent > 0.5f)) continue
+                val angleDeg = -90f + b.itemIndex * step.toFloat()
+                drawGooBubbleBody(
+                    canvas, b.x, b.y, b.radius, b.fill, b.accentFill, b.opacity,
+                    b.accent, stretch, angleDeg + 90f, b.bounce,
+                )
+            }
+        }
+        if (motion > 0.02f && count >= 2) {
+            val maxGap = base * INNER_MAX_SCALE * 0.55f
+            for (i in 0 until count) {
+                for (j in i + 1 until count) {
+                    val b1 = gooBubbles[i]
+                    val b2 = gooBubbles[j]
+                    val d = hypot(b2.x - b1.x, b2.y - b1.y)
+                    if (d > b1.radius + b2.radius + maxGap) continue
+                    if (d < abs(b1.radius - b2.radius) + 1f) continue
+                    drawGooBridge(canvas, b1, b2, motion, maxGap)
+                }
+            }
+        }
+        for (pass in 0..1) {
+            for (k in 0 until count) {
+                val b = gooBubbles[k]
+                if ((pass == 1) != (b.accent > 0.5f)) continue
+                drawGooBubbleLabel(
+                    canvas, b.x, b.y, b.radius * (1f + 0.08f * b.bounce),
+                    cands[b.itemIndex], b.textColor, b.labelAlpha, b.accent > 0.5f,
+                )
+            }
         }
         return animating
     }
