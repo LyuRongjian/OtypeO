@@ -78,10 +78,10 @@ class RingKeyboardView(context: Context) : View(context) {
     private var touchActive = false
     private var touchInner = false
     private var touchPointerId = -1
-    // Horizontal swipe on the centre circle while composing flips candidate pages.
-    private var touchPageSwipe = false
-    private var touchStartX = 0f
-    private var touchStartY = 0f
+    // Centre-circle tap menu: four petals pop out up/down/left/right; sliding
+// onto a petal and releasing on it invokes that petal's action.
+    private var centerMenuOpen = false
+    private var centerMenuTarget = -1
     private var prevHatAngle = -1f
 
     init {
@@ -274,14 +274,13 @@ class RingKeyboardView(context: Context) : View(context) {
                 val x = event.x
                 val y = event.y
                 val r = hypot(x - cx, y - cy)
-                // While candidates span multiple pages, a touch starting inside the
-                // centre circle is tracked as a horizontal page swipe (see ACTION_UP).
-                if (controller.innerVisible && controller.innerPageCount > 1 && r < centerR * 0.85f) {
-                    touchPageSwipe = true
+                // Touching the centre circle opens the four-petal menu (letters page only).
+                if (controller.page == Page.LETTERS && r < centerR) {
+                    centerMenuOpen = true
+                    centerMenuTarget = -1
                     touchActive = false
-                    touchStartX = x
-                    touchStartY = y
                     touchPointerId = event.getPointerId(0)
+                    postInvalidateOnAnimation()
                     return true
                 }
                 val maxR = outerR + dp(RING_EXTENT_DP)
@@ -300,7 +299,18 @@ class RingKeyboardView(context: Context) : View(context) {
             }
 
             MotionEvent.ACTION_MOVE -> {
-                if (touchPageSwipe) return true
+                if (centerMenuOpen) {
+                    val idx = event.findPointerIndex(touchPointerId)
+                    if (idx >= 0) {
+                        val next = centerMenuPetalAt(event.getX(idx), event.getY(idx))
+                        if (next != centerMenuTarget) {
+                            centerMenuTarget = next
+                            if (next >= 0) tickHaptic()
+                            postInvalidateOnAnimation()
+                        }
+                    }
+                    return true
+                }
                 if (!touchActive) return false
                 val idx = event.findPointerIndex(touchPointerId)
                 if (idx < 0) return true
@@ -310,19 +320,15 @@ class RingKeyboardView(context: Context) : View(context) {
             }
 
             MotionEvent.ACTION_UP -> {
-                if (touchPageSwipe) {
-                    touchPageSwipe = false
+                if (centerMenuOpen) {
                     val idx = event.findPointerIndex(touchPointerId)
+                    val target = if (idx >= 0) centerMenuPetalAt(event.getX(idx), event.getY(idx)) else -1
+                    centerMenuOpen = false
+                    centerMenuTarget = -1
                     touchPointerId = -1
-                    if (idx >= 0) {
-                        val dx = event.getX(idx) - touchStartX
-                        val dy = event.getY(idx) - touchStartY
-                        if (abs(dx) >= centerR * 0.45f && abs(dx) > abs(dy)) {
-                            // Swipe left -> next page, swipe right -> previous page.
-                            val delta = if (dx < 0f) 1 else -1
-                            if (controller.pageInner(delta)) onNavigated(inner = true)
-                        }
-                    }
+                    // Action fires only when released on a petal (disabled petals do nothing).
+                    if (target >= 0) runCenterMenuAction(target)
+                    postInvalidateOnAnimation()
                     return true
                 }
                 if (!touchActive) return false
@@ -363,9 +369,11 @@ class RingKeyboardView(context: Context) : View(context) {
             }
 
             MotionEvent.ACTION_CANCEL -> {
-                touchPageSwipe = false
+                centerMenuOpen = false
+                centerMenuTarget = -1
                 touchActive = false
                 touchPointerId = -1
+                postInvalidateOnAnimation()
                 return true
             }
         }
@@ -461,6 +469,111 @@ class RingKeyboardView(context: Context) : View(context) {
         val by = cy + outerR * sin(a).toFloat()
         val radius = outerBaseBubbleRadius(n) * OUTER_LIST_MAX_SCALE
         return RingMath.isOnBubble(x, y, bx, by, radius)
+    }
+
+    // ---------------------------------------------------------------- centre tap menu
+    // Petal indices: 0 = up (previous page), 1 = down (next page),
+    // 2 = left (backspace), 3 = right (space, only when no composing letters).
+
+    private fun centerMenuPetalRadius(): Float = dp(18f)
+
+    private fun centerMenuPetalCenter(index: Int): Pair<Float, Float> {
+        val d = centerR + centerMenuPetalRadius() * 0.62f
+        return when (index) {
+            0 -> Pair(cx, cy - d)
+            1 -> Pair(cx, cy + d)
+            2 -> Pair(cx - d, cy)
+            else -> Pair(cx + d, cy)
+        }
+    }
+
+    private fun centerMenuPetalAt(x: Float, y: Float): Int {
+        val radius = centerMenuPetalRadius()
+        for (i in 0 until 4) {
+            val (px, py) = centerMenuPetalCenter(i)
+            if (RingMath.isOnBubble(x, y, px, py, radius)) return i
+        }
+        return -1
+    }
+
+    private fun isCenterMenuEnabled(index: Int): Boolean = when (index) {
+        0, 1 -> controller.innerVisible && controller.innerPageCount > 1
+        2 -> true
+        else -> controller.composing.isEmpty()
+    }
+
+    private fun runCenterMenuAction(index: Int) {
+        if (!isCenterMenuEnabled(index)) return
+        when (index) {
+            0 -> if (controller.pageInner(-1)) onNavigated(inner = true)
+            1 -> if (controller.pageInner(1)) onNavigated(inner = true)
+            2 -> {
+                // Deletes the last pinyin letter if composing, otherwise deletes text.
+                val commands = controller.backspace()
+                onConfirmed()
+                dispatch(commands)
+                invalidate()
+            }
+            3 -> {
+                // Space is only allowed while the centre circle has no letters.
+                if (controller.composing.isEmpty()) {
+                    onConfirmed()
+                    dispatch(listOf(Command.Commit(" ")))
+                    invalidate()
+                }
+            }
+        }
+    }
+
+    private fun drawCenterMenu(canvas: Canvas) {
+        if (!centerMenuOpen) return
+        val arrows = arrayOf("↑", "↓", "←", "→")
+        val labels = arrayOf("上一页", "下一页", "删除", "空格")
+        val baseR = centerMenuPetalRadius()
+        for (i in 0 until 4) {
+            val (px, py) = centerMenuPetalCenter(i)
+            val enabled = isCenterMenuEnabled(i)
+            val target = centerMenuTarget == i
+            val r = baseR * if (target) 1.12f else 1f
+
+            if (target) {
+                paint.style = Paint.Style.STROKE
+                paint.strokeWidth = dp(3f)
+                paint.color = withAlpha(COLOR_ACCENT, 0x66)
+                canvas.drawCircle(px, py, r + dp(4f), paint)
+            }
+            paint.style = Paint.Style.FILL
+            paint.color = when {
+                !enabled -> 0x66161C2A
+                target -> if (i == 2) COLOR_WARN else COLOR_ACCENT
+                else -> COLOR_PANEL
+            }
+            canvas.drawCircle(px, py, r, paint)
+            paint.style = Paint.Style.STROKE
+            paint.strokeWidth = dp(1f)
+            paint.color = when {
+                target -> 0x00000000
+                enabled -> 0x55FFC857
+                else -> 0x26FFFFFF
+            }
+            canvas.drawCircle(px, py, r, paint)
+
+            val arrowColor = when {
+                !enabled -> withAlpha(COLOR_MUTED, 0x66)
+                target -> COLOR_DARK
+                else -> if (i == 2) COLOR_WARN else COLOR_ACCENT
+            }
+            val labelColor = when {
+                !enabled -> withAlpha(COLOR_MUTED, 0x66)
+                target -> COLOR_DARK
+                else -> COLOR_TEXT
+            }
+            drawTextCentered(canvas, arrows[i], px, py - r * 0.26f, r * 0.50f, arrowColor, bold = true)
+            drawTextCentered(
+                canvas, labels[i], px, py + r * 0.32f, r * 0.36f, labelColor,
+                bold = target, maxWidth = r * 1.58f,
+            )
+        }
     }
 
     /** Maps a touch point to a slot by its angle and moves the highlight there. */
@@ -644,6 +757,7 @@ class RingKeyboardView(context: Context) : View(context) {
         var animating = drawOuterRing(canvas, bounce, now)
         animating = drawInnerRing(canvas, bounce, now) || animating
         drawCenter(canvas)
+        drawCenterMenu(canvas)
 
         if (bounce > 0f || animating) postInvalidateOnAnimation()
     }
@@ -957,7 +1071,7 @@ class RingKeyboardView(context: Context) : View(context) {
                             min(dp(10f), centerR * 0.21f), COLOR_CYAN, bold = true, maxWidth = hintMaxW,
                         )
                         drawTextCentered(
-                            canvas, "L1/R1 翻页 · 中圈左右滑", cx, cy + centerR * 0.50f,
+                            canvas, "L1/R1 翻页 · 点中圈更多", cx, cy + centerR * 0.50f,
                             hintSize, COLOR_MUTED, bold = false, maxWidth = centerR * 1.86f,
                         )
                     } else {
