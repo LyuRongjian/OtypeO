@@ -70,6 +70,7 @@ class RingKeyboardView(context: Context) : View(context) {
     private var innerMorphFrom = 0
     private var innerMorphTo = -1
     private var innerMorphStart = 0L
+    private var innerMorphPage = -1
     private val morphDuration = 170L
 
     // Rotary-style touch drag state. The choice is confirmed on finger-up,
@@ -77,6 +78,10 @@ class RingKeyboardView(context: Context) : View(context) {
     private var touchActive = false
     private var touchInner = false
     private var touchPointerId = -1
+    // Horizontal swipe on the centre circle while composing flips candidate pages.
+    private var touchPageSwipe = false
+    private var touchStartX = 0f
+    private var touchStartY = 0f
     private var prevHatAngle = -1f
 
     init {
@@ -149,6 +154,14 @@ class RingKeyboardView(context: Context) : View(context) {
         when (mapped) {
             is PadAction.RotateOuter -> {
                 if (controller.rotateOuter(mapped.delta)) onNavigated(inner = false)
+            }
+
+            is PadAction.PageInner -> {
+                if (controller.innerVisible) {
+                    if (controller.pageInner(mapped.delta)) onNavigated(inner = true)
+                } else if (controller.rotateOuter(mapped.delta)) {
+                    onNavigated(inner = false)
+                }
             }
 
             is PadAction.RotateInner -> {
@@ -261,6 +274,16 @@ class RingKeyboardView(context: Context) : View(context) {
                 val x = event.x
                 val y = event.y
                 val r = hypot(x - cx, y - cy)
+                // While candidates span multiple pages, a touch starting inside the
+                // centre circle is tracked as a horizontal page swipe (see ACTION_UP).
+                if (controller.innerVisible && controller.innerPageCount > 1 && r < centerR * 0.85f) {
+                    touchPageSwipe = true
+                    touchActive = false
+                    touchStartX = x
+                    touchStartY = y
+                    touchPointerId = event.getPointerId(0)
+                    return true
+                }
                 val maxR = outerR + dp(RING_EXTENT_DP)
                 if (r > maxR || r < centerR * 0.85f) return false
                 val boundary = if (controller.innerVisible) {
@@ -277,6 +300,7 @@ class RingKeyboardView(context: Context) : View(context) {
             }
 
             MotionEvent.ACTION_MOVE -> {
+                if (touchPageSwipe) return true
                 if (!touchActive) return false
                 val idx = event.findPointerIndex(touchPointerId)
                 if (idx < 0) return true
@@ -286,6 +310,21 @@ class RingKeyboardView(context: Context) : View(context) {
             }
 
             MotionEvent.ACTION_UP -> {
+                if (touchPageSwipe) {
+                    touchPageSwipe = false
+                    val idx = event.findPointerIndex(touchPointerId)
+                    touchPointerId = -1
+                    if (idx >= 0) {
+                        val dx = event.getX(idx) - touchStartX
+                        val dy = event.getY(idx) - touchStartY
+                        if (abs(dx) >= centerR * 0.45f && abs(dx) > abs(dy)) {
+                            // Swipe left -> next page, swipe right -> previous page.
+                            val delta = if (dx < 0f) 1 else -1
+                            if (controller.pageInner(delta)) onNavigated(inner = true)
+                        }
+                    }
+                    return true
+                }
                 if (!touchActive) return false
                 val idx = event.findPointerIndex(touchPointerId)
                 val wasInner = touchInner
@@ -324,6 +363,7 @@ class RingKeyboardView(context: Context) : View(context) {
             }
 
             MotionEvent.ACTION_CANCEL -> {
+                touchPageSwipe = false
                 touchActive = false
                 touchPointerId = -1
                 return true
@@ -775,9 +815,11 @@ class RingKeyboardView(context: Context) : View(context) {
         if (n == 0) return false
 
         val sel = controller.innerIndex
-        if (sel != innerMorphTo) {
-            innerMorphFrom = if (innerMorphTo < 0) sel else innerMorphTo
+        val pageChanged = controller.innerPage != innerMorphPage
+        if (sel != innerMorphTo || pageChanged) {
+            innerMorphFrom = if (innerMorphTo < 0 || pageChanged) sel else innerMorphTo
             innerMorphTo = sel
+            innerMorphPage = controller.innerPage
             innerMorphStart = now
         }
         val t = animProgress(now, innerMorphStart)
@@ -898,11 +940,29 @@ class RingKeyboardView(context: Context) : View(context) {
             Page.LETTERS -> {
                 if (controller.isComposing) {
                     val display = controller.composing
-                    val size = min(dp(22f), centerR * 1.5f / max(1, display.length))
-                    drawTextCentered(canvas, display, cx, mainY, size, COLOR_ACCENT, bold = true, maxWidth = hintMaxW)
+                    val pages = controller.innerPageCount
                     if (controller.candidates.isEmpty()) {
+                        val size = min(dp(22f), centerR * 1.5f / max(1, display.length))
+                        drawTextCentered(canvas, display, cx, mainY, size, COLOR_ACCENT, bold = true, maxWidth = hintMaxW)
                         drawTextCentered(canvas, "无候选 · B 删除", cx, hintY, hintSize, COLOR_WARN, bold = false, maxWidth = hintMaxW)
+                    } else if (pages > 1) {
+                        // Paged candidates: pinyin on top, page badge + flip hints below.
+                        val size = min(dp(19f), centerR * 1.35f / max(1, display.length))
+                        drawTextCentered(
+                            canvas, display, cx, cy - centerR * 0.36f, size, COLOR_ACCENT, bold = true, maxWidth = hintMaxW,
+                        )
+                        val badge = "${controller.innerPage + 1}/${pages} 页"
+                        drawTextCentered(
+                            canvas, badge, cx, cy + centerR * 0.14f,
+                            min(dp(10f), centerR * 0.21f), COLOR_CYAN, bold = true, maxWidth = hintMaxW,
+                        )
+                        drawTextCentered(
+                            canvas, "L1/R1 翻页 · 中圈左右滑", cx, cy + centerR * 0.50f,
+                            hintSize, COLOR_MUTED, bold = false, maxWidth = centerR * 1.86f,
+                        )
                     } else {
+                        val size = min(dp(22f), centerR * 1.5f / max(1, display.length))
+                        drawTextCentered(canvas, display, cx, mainY, size, COLOR_ACCENT, bold = true, maxWidth = hintMaxW)
                         drawTextCentered(canvas, "右摇杆选字 · 按下确认", cx, hintY, hintSize, COLOR_MUTED, bold = false, maxWidth = hintMaxW)
                     }
                 } else {

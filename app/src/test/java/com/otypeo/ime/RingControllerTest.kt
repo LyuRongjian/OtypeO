@@ -287,4 +287,72 @@ class RingControllerTest {
         assertTrue(c.isComposing)
         assertTrue(c.pressInner().isEmpty())
     }
+
+    private fun pagedController(total: Int = 30): RingController {
+        val lines = (0 until total).map { "na\t${1000 - it}\t词$it" }
+        val engine = ChineseEngine.fromLines(lines)
+        return RingController(chinese = true, sensitivity = 2, vibrate = true).apply {
+            setEngine(engine)
+            selectLetter('n'); pressOuter()
+            selectLetter('a'); pressOuter()
+        }
+    }
+
+    @Test
+    fun manyCandidatesAreSplitIntoInnerPages() {
+        val c = pagedController(30)
+        assertEquals("na", c.composing)
+        assertEquals(30, c.totalCandidates)
+        assertEquals(3, c.innerPageCount)
+        assertEquals(0, c.innerPage)
+        assertEquals((0 until 12).map { "词$it" }, c.candidates)
+        assertTrue(c.innerVisible)
+
+        // L1/R1-style jump to next page shows candidates 12..23.
+        assertTrue(c.pageInner(1))
+        assertEquals(1, c.innerPage)
+        assertEquals(0, c.innerIndex)
+        assertEquals((12 until 24).map { "词$it" }, c.candidates)
+
+        // Selecting and confirming works on the current page.
+        assertTrue(c.rotateInner(2))
+        assertEquals(listOf(Command.Commit("词14")), c.pressInner())
+
+        // Last page holds the remainder (24..29) and prev page wraps around.
+        val c2 = pagedController(30)
+        assertTrue(c2.pageInner(-1))
+        assertEquals(2, c2.innerPage)
+        assertEquals((24 until 30).map { "词$it" }, c2.candidates)
+        assertTrue(c2.pageInner(1))
+        assertEquals(0, c2.innerPage)
+    }
+
+    @Test
+    fun rotatingPastPageEdgeRollsOverToNeighbouringPage() {
+        val c = pagedController(30)
+        c.selectInner(11) // last slot on page 0
+        assertTrue(c.rotateInner(1))
+        assertEquals(1, c.innerPage)
+        assertEquals(0, c.innerIndex)
+        assertEquals("词12", c.candidates[c.innerIndex])
+
+        assertTrue(c.rotateInner(-1))
+        assertEquals(0, c.innerPage)
+        assertEquals(11, c.innerIndex)
+        assertEquals("词11", c.candidates[c.innerIndex])
+
+        // Editing the pinyin buffer resets back to the first page.
+        c.backspace()
+        assertEquals(0, c.innerPage)
+        assertEquals(0, c.innerIndex)
+    }
+
+    @Test
+    fun pageControlsAreInertWithSinglePageOrNoCandidates() {
+        val c = controllerWithEngine()
+        c.selectLetter('h'); c.pressOuter()
+        assertEquals(1, c.innerPageCount)
+        assertFalse(c.pageInner(1))
+        assertEquals(0, c.innerPage)
+    }
 }

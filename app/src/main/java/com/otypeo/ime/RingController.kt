@@ -192,12 +192,25 @@ class RingController(
 
     var composing: String = ""
         private set
+    /** Candidates on the current inner-ring page (at most [INNER_PAGE_SIZE]). */
     var candidates: List<String> = emptyList()
+        private set
+    /** Complete list fetched for the current pinyin buffer, across all pages. */
+    private var allCandidates: List<String> = emptyList()
+    /** Zero-based page of candidates shown on the inner ring. */
+    var innerPage: Int = 0
         private set
     var outerIndex: Int = 0
         private set
     var innerIndex: Int = 0
         private set
+
+    /** Number of inner candidate pages (1-based count; 0 when no candidates). */
+    val innerPageCount: Int
+        get() = if (allCandidates.isEmpty()) 0 else (allCandidates.size + INNER_PAGE_SIZE - 1) / INNER_PAGE_SIZE
+
+    val totalCandidates: Int
+        get() = allCandidates.size
 
     private var engine: ChineseEngine? = null
 
@@ -247,7 +260,9 @@ class RingController(
     fun reset() {
         page = Page.LETTERS
         composing = ""
+        allCandidates = emptyList()
         candidates = emptyList()
+        innerPage = 0
         outerIndex = 0
         innerIndex = 0
     }
@@ -366,14 +381,51 @@ class RingController(
 
     // ---------------------------------------------------------------- inner ring
 
-    /** Moves the inner (candidate) selection by [delta]. */
+    /**
+     * Moves the inner candidate selection by [delta]. Walking past either end of
+     * the current page rolls over to the neighbouring page, so a single
+     * rotating control can reach every candidate.
+     */
     fun rotateInner(delta: Int): Boolean {
         if (!innerVisible) return false
         val n = candidates.size
-        val next = RingMath.floorModIndex(innerIndex + delta, n)
+        var next = innerIndex + delta
+        if (next !in 0 until n && innerPageCount > 1 && delta != 0) {
+            val dir = if (delta > 0) 1 else -1
+            val newPage = RingMath.floorModIndex(innerPage + dir, innerPageCount)
+            innerPage = newPage
+            syncPage()
+            innerIndex = if (dir > 0) 0 else candidates.lastIndex
+            return true
+        }
+        next = RingMath.floorModIndex(next, n)
         if (next == innerIndex) return false
         innerIndex = next
         return true
+    }
+
+    /**
+     * Jumps to the previous ([delta] < 0) or next ([delta] > 0) page of inner
+     * candidates, wrapping around. Returns true when the visible page changed.
+     */
+    fun pageInner(delta: Int): Boolean {
+        if (!innerVisible || delta == 0 || innerPageCount <= 1) return false
+        val next = RingMath.floorModIndex(innerPage + if (delta > 0) 1 else -1, innerPageCount)
+        if (next == innerPage) return false
+        innerPage = next
+        innerIndex = 0
+        syncPage()
+        return true
+    }
+
+    private fun syncPage() {
+        if (allCandidates.isEmpty()) {
+            candidates = emptyList()
+            return
+        }
+        val from = (innerPage * INNER_PAGE_SIZE).coerceIn(0, allCandidates.size)
+        val to = (from + INNER_PAGE_SIZE).coerceAtMost(allCandidates.size)
+        candidates = allCandidates.subList(from, to)
     }
 
     /** Points the right stick at [angleDeg] while the candidate ring is visible. */
@@ -426,16 +478,20 @@ class RingController(
 
     fun clearComposition() {
         composing = ""
+        allCandidates = emptyList()
         candidates = emptyList()
+        innerPage = 0
         innerIndex = 0
     }
 
     private fun refreshCandidates() {
-        candidates = if (composing.isEmpty() || !chineseEnabled) {
+        allCandidates = if (composing.isEmpty() || !chineseEnabled) {
             emptyList()
         } else {
-            engine?.query(composing, ChineseEngine.DEFAULT_LIMIT) ?: emptyList()
+            engine?.query(composing, MAX_CANDIDATES) ?: emptyList()
         }
+        innerPage = 0
+        syncPage()
         if (candidates.isEmpty()) {
             innerIndex = 0
         } else {
@@ -500,5 +556,9 @@ class RingController(
         const val MIN_PREVIEW_OPACITY = 0.10f
         const val MAX_PREVIEW_OPACITY = 0.90f
         const val PREVIEW_OPACITY_STEP = 0.10f
+        /** Candidates shown on one inner-ring page. */
+        const val INNER_PAGE_SIZE = 12
+        /** How many candidates are fetched per pinyin buffer (spanning all pages). */
+        const val MAX_CANDIDATES = 120
     }
 }

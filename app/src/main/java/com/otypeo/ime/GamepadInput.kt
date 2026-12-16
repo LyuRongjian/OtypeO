@@ -6,6 +6,8 @@ import android.view.KeyEvent
 sealed interface PadAction {
     data class RotateOuter(val delta: Int) : PadAction
     data class RotateInner(val delta: Int) : PadAction
+    /** L1/R1: page candidates while the inner ring is visible, otherwise rotate the outer ring. */
+    data class PageInner(val delta: Int) : PadAction
     data object ConfirmOuter : PadAction
     data object ConfirmInner : PadAction
     data object Backspace : PadAction
@@ -23,6 +25,8 @@ sealed interface PadAction {
  *   X                                       -> space
  *   Y                                       -> enter
  *   D-pad                                   -> rotate outer ring by one slot
+ *   L1 / R1                                 -> previous / next page of candidates
+ *                                              (rotates outer ring when no candidates)
  *
  * Non-gamepad keys (handy on emulators / adb):
  *   Arrow keys -> rotate outer ring, Enter / DPAD_CENTER -> confirm outer ring
@@ -79,13 +83,14 @@ object GamepadKeyMapper {
 
             KeyEvent.KEYCODE_DPAD_RIGHT,
             KeyEvent.KEYCODE_DPAD_UP,
-            KeyEvent.KEYCODE_BUTTON_R1,
             -> PadAction.RotateOuter(+1)
 
             KeyEvent.KEYCODE_DPAD_LEFT,
             KeyEvent.KEYCODE_DPAD_DOWN,
-            KeyEvent.KEYCODE_BUTTON_L1,
             -> PadAction.RotateOuter(-1)
+
+            KeyEvent.KEYCODE_BUTTON_R1 -> PadAction.PageInner(+1)
+            KeyEvent.KEYCODE_BUTTON_L1 -> PadAction.PageInner(-1)
 
             KeyEvent.KEYCODE_PAGE_DOWN -> PadAction.RotateInner(+1)
             KeyEvent.KEYCODE_PAGE_UP -> PadAction.RotateInner(-1)

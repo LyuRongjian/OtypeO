@@ -39,6 +39,9 @@ class GamepadKeyMapperTest {
         assertEquals(PadAction.RotateInner(1), GamepadKeyMapper.map(KeyEvent.KEYCODE_PAGE_DOWN, KeyEvent.ACTION_DOWN, 0))
         assertEquals(PadAction.RotateInner(-1), GamepadKeyMapper.map(KeyEvent.KEYCODE_PAGE_UP, KeyEvent.ACTION_DOWN, 0))
         assertEquals(PadAction.ConfirmInner, GamepadKeyMapper.map(KeyEvent.KEYCODE_TAB, KeyEvent.ACTION_DOWN, 0))
+        // Shoulder buttons page candidate pages (outer rotation fallback happens in the view).
+        assertEquals(PadAction.PageInner(1), GamepadKeyMapper.map(KeyEvent.KEYCODE_BUTTON_R1, KeyEvent.ACTION_DOWN, 0))
+        assertEquals(PadAction.PageInner(-1), GamepadKeyMapper.map(KeyEvent.KEYCODE_BUTTON_L1, KeyEvent.ACTION_DOWN, 0))
     }
 
     @Test
