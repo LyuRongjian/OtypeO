@@ -84,10 +84,14 @@ class RingKeyboardView(context: Context) : View(context) {
     private var centerMenuOpen = false
     private var centerMenuTarget = -1
     private var centerLongPressFired = false
+    /** uptimeMillis when the long-press-to-hide countdown started; 0 = not counting. */
+    private var centerLongPressStart = 0L
+    private val centerLongPressDurationMs = ViewConfiguration.getLongPressTimeout().toLong()
     /** Long-pressing the centre circle without sliding to a petal hides the keyboard. */
     private val centerLongPressRunnable = Runnable {
         if (!centerMenuOpen || centerMenuTarget >= 0) return@Runnable
         centerLongPressFired = true
+        centerLongPressStart = 0L
         centerMenuOpen = false
         centerMenuTarget = -1
         touchPointerId = -1
@@ -295,7 +299,8 @@ class RingKeyboardView(context: Context) : View(context) {
                     touchActive = false
                     touchPointerId = event.getPointerId(0)
                     removeCallbacks(centerLongPressRunnable)
-                    postDelayed(centerLongPressRunnable, ViewConfiguration.getLongPressTimeout().toLong())
+                    centerLongPressStart = SystemClock.uptimeMillis()
+                    postDelayed(centerLongPressRunnable, centerLongPressDurationMs)
                     postInvalidateOnAnimation()
                     return true
                 }
@@ -324,6 +329,7 @@ class RingKeyboardView(context: Context) : View(context) {
                         // Sliding towards a petal (or out of the centre circle) cancels long-press-to-hide.
                         if (next >= 0 || hypot(ux - cx, uy - cy) > centerR) {
                             removeCallbacks(centerLongPressRunnable)
+                            centerLongPressStart = 0L
                         }
                         if (next != centerMenuTarget) {
                             centerMenuTarget = next
@@ -348,6 +354,7 @@ class RingKeyboardView(context: Context) : View(context) {
                 }
                 if (centerMenuOpen) {
                     removeCallbacks(centerLongPressRunnable)
+                    centerLongPressStart = 0L
                     val idx = event.findPointerIndex(touchPointerId)
                     val target = if (idx >= 0) centerMenuPetalAt(event.getX(idx), event.getY(idx)) else -1
                     centerMenuOpen = false
@@ -397,6 +404,7 @@ class RingKeyboardView(context: Context) : View(context) {
 
             MotionEvent.ACTION_CANCEL -> {
                 removeCallbacks(centerLongPressRunnable)
+                centerLongPressStart = 0L
                 centerLongPressFired = false
                 centerMenuOpen = false
                 centerMenuTarget = -1
@@ -552,6 +560,30 @@ class RingKeyboardView(context: Context) : View(context) {
                 }
             }
         }
+    }
+
+    /**
+     * Circular countdown drawn just outside the centre circle while the finger
+     * rests on it: the accent arc sweeps clockwise from 12 o'clock and fills up
+     * over the long-press duration, just before the keyboard hides itself.
+     */
+    private fun drawCenterLongPressProgress(canvas: Canvas, now: Long) {
+        if (centerLongPressStart <= 0L || !centerMenuOpen) return
+        val progress = ((now - centerLongPressStart).toFloat() / centerLongPressDurationMs).coerceIn(0f, 1f)
+        val radius = centerR + dp(5f)
+        val rect = RectF(cx - radius, cy - radius, cx + radius, cy + radius)
+
+        paint.style = Paint.Style.STROKE
+        paint.strokeCap = Paint.Cap.ROUND
+        paint.strokeWidth = dp(3.4f)
+        paint.color = 0x3DFFFFFF
+        canvas.drawCircle(cx, cy, radius, paint)
+        if (progress > 0f) {
+            paint.strokeWidth = dp(4.2f)
+            paint.color = COLOR_ACCENT
+            canvas.drawArc(rect, -90f, 360f * progress, false, paint)
+        }
+        paint.strokeCap = Paint.Cap.BUTT
     }
 
     private fun drawCenterMenu(canvas: Canvas) {
@@ -787,8 +819,9 @@ class RingKeyboardView(context: Context) : View(context) {
         animating = drawInnerRing(canvas, bounce, now) || animating
         drawCenter(canvas)
         drawCenterMenu(canvas)
+        drawCenterLongPressProgress(canvas, now)
 
-        if (bounce > 0f || animating) postInvalidateOnAnimation()
+        if (bounce > 0f || animating || centerLongPressStart > 0L) postInvalidateOnAnimation()
     }
 
     private fun drawBackdrop(canvas: Canvas) {
