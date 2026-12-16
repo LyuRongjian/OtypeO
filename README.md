@@ -1,6 +1,18 @@
-# OtypeO
+<div align="center">
+  <img src="docs/logo.svg" width="120" alt="OtypeO logo" />
+  <h1>OtypeO</h1>
+  <hr />
+  <p><strong>在 Android 上打字，用手柄和圆环一样顺手。</strong></p>
+  <p>一个手柄友好的环形输入法：左摇杆转圈选字母，右摇杆选候选，按下确认；也适合智能手表和手环。</p>
+  <p>
+    <img alt="platform" src="https://img.shields.io/badge/platform-Android%209%2B-3DDC84?style=flat-square" />
+    <img alt="release" src="https://img.shields.io/badge/release-v0.1.0-F97316?style=flat-square" />
+    <img alt="input" src="https://img.shields.io/badge/input-gamepad%20%2B%20touch-2563EB?style=flat-square" />
+    <img alt="license" src="https://img.shields.io/badge/license-Proprietary-DC2626?style=flat-square" />
+  </p>
+</div>
 
-手柄友好的 Android 环形输入法（IME）。点开任意输入框时，会在光标周围弹出一个圆环键盘：外环是 30 个按键（`a`–`z`、`!#`、`Aa`、`123`、`⚙`），左摇杆转动选择、按下左摇杆（L3）或 A 确认；中文拼音模式下确认字母后，内环弹出候选字，右摇杆转动选择、按下右摇杆（R3）上屏。也可以直接在环上触摸滑动（类似老式转盘电话），抬手确认。除了手机和手柄，这套环形布局也适合用在**智能穿戴设备**上，例如智能手表和智能手环：圆环贴合小屏，单指沿环滑动即可完成字母与候选输入。
+点开任意输入框时，会在光标周围弹出一个圆环键盘：外环是 30 个按键（`a`–`z`、`!#`、`Aa`、`123`、`⚙`），左摇杆转动选择、按下左摇杆（L3）或 A 确认；中文拼音模式下确认字母后，内环弹出候选字，右摇杆转动选择、按下右摇杆（R3）上屏。也可以直接在环上触摸滑动（类似老式转盘电话），抬手确认。除了手机和手柄，这套环形布局也适合用在**智能穿戴设备**上，例如智能手表和智能手环：圆环贴合小屏，单指沿环滑动即可完成字母与候选输入。
 
 | 字母环（紧凑圆点环 + 3 个同尺寸大字母） | 触摸沿环滑动到 `k` |
 | --- | --- |
