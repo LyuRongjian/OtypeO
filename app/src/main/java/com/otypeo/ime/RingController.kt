@@ -1,0 +1,378 @@
+package com.otypeo.ime
+
+import kotlin.math.floor
+
+/** Commands returned by [RingController] and executed against the InputConnection. */
+sealed interface Command {
+    data class Commit(val text: String) : Command
+    data object DeleteBackward : Command
+    data object Enter : Command
+    data object Hide : Command
+}
+
+enum class Page { LETTERS, SYMBOLS, DIGITS, MENU }
+
+enum class RingAction {
+    LETTER,
+    SHIFT,
+    OPEN_SYMBOLS,
+    OPEN_DIGITS,
+    OPEN_MENU,
+    COMMIT_TEXT,
+    BACKSPACE,
+    SPACE,
+    ENTER,
+    BACK_TO_LETTERS,
+    TOGGLE_CHINESE,
+    SENS_DOWN,
+    SENS_UP,
+    TOGGLE_VIBRATE,
+    HIDE,
+}
+
+data class RingItem(
+    val label: String,
+    val action: RingAction,
+    val value: String = "",
+    val functionKey: Boolean = false,
+)
+
+object RingMath {
+    /**
+     * Maps a stick angle (degrees, 0 = right, 90 = down, i.e. atan2(y, x)) to a
+     * slot on a ring whose slot 0 sits at the top and slot indices grow clockwise.
+     *
+     * [marginRatio] shrinks the "stay on current slot" hysteresis so small stick
+     * jitter around a boundary does not flip the selection back and forth.
+     */
+    fun slotForAngle(angleDeg: Float, count: Int, current: Int, marginRatio: Float): Int {
+        if (count <= 0) return 0
+        val step = 360f / count
+        val rel = ((angleDeg + 90f) % 360f + 360f) % 360f
+        val margin = step * marginRatio.coerceIn(0f, 0.49f)
+        var q = rel + step / 2f - margin
+        if (q < 0f) q += 360f
+        val raw = floor(q / step).toInt()
+        return ((raw % count) + count) % count
+    }
+
+    fun floorModIndex(index: Int, count: Int): Int {
+        if (count <= 0) return 0
+        return ((index % count) + count) % count
+    }
+}
+
+/**
+ * Platform-independent state machine for the two concentric rings.
+ *
+ * Outer ring  : page items selected by the left stick, confirmed by pressing it.
+ * Inner ring  : Chinese candidates while a pinyin buffer is being composed,
+ *               selected by the right stick, confirmed by pressing it.
+ */
+class RingController(
+    chinese: Boolean = true,
+    sensitivity: Int = 2,
+    vibrate: Boolean = true,
+) {
+    var page: Page = Page.LETTERS
+        private set
+    var shift: Boolean = false
+        private set
+    var chineseEnabled: Boolean = chinese
+        private set
+
+    /** 1 = firm (larger hysteresis), 2 = normal, 3 = light. */
+    var sensitivity: Int = sensitivity.coerceIn(1, 3)
+        private set
+    var vibrateEnabled: Boolean = vibrate
+        private set
+
+    var composing: String = ""
+        private set
+    var candidates: List<String> = emptyList()
+        private set
+    var outerIndex: Int = 0
+        private set
+    var innerIndex: Int = 0
+        private set
+
+    private var engine: ChineseEngine? = null
+
+    val innerVisible: Boolean
+        get() = chineseEnabled && page == Page.LETTERS && composing.isNotEmpty() && candidates.isNotEmpty()
+
+    /** True when a pinyin buffer is active even if it currently has no candidates. */
+    val isComposing: Boolean
+        get() = page == Page.LETTERS && chineseEnabled && composing.isNotEmpty()
+
+    val items: List<RingItem>
+        get() = when (page) {
+            Page.LETTERS -> letterItems(shift)
+            Page.SYMBOLS -> symbolItems()
+            Page.DIGITS -> digitItems()
+            Page.MENU -> menuItems()
+        }
+
+    /** Higher sensitivity -> narrower hysteresis margin -> easier to switch slots. */
+    val marginRatio: Float
+        get() = when (sensitivity) {
+            1 -> 0.22f
+            2 -> 0.13f
+            else -> 0.05f
+        }
+
+    fun setEngine(newEngine: ChineseEngine?) {
+        engine = newEngine
+        if (composing.isNotEmpty()) {
+            refreshCandidates()
+        }
+    }
+
+    fun applySettings(chinese: Boolean, newSensitivity: Int, vibrate: Boolean) {
+        chineseEnabled = chinese
+        sensitivity = newSensitivity.coerceIn(1, 3)
+        vibrateEnabled = vibrate
+        if (composing.isNotEmpty() && !chineseEnabled) clearComposition()
+    }
+
+    fun reset() {
+        page = Page.LETTERS
+        composing = ""
+        candidates = emptyList()
+        outerIndex = 0
+        innerIndex = 0
+    }
+
+    // ---------------------------------------------------------------- outer ring
+
+    /** Moves the outer selection by [delta] slots (keyboard / d-pad style). */
+    fun rotateOuter(delta: Int): Boolean {
+        val n = items.size
+        if (n == 0) return false
+        val next = RingMath.floorModIndex(outerIndex + delta, n)
+        if (next == outerIndex) return false
+        outerIndex = next
+        return true
+    }
+
+    /** Points the left stick at [angleDeg]; returns true when the highlight moved. */
+    fun pointOuter(angleDeg: Float): Boolean {
+        val n = items.size
+        if (n == 0) return false
+        val next = RingMath.slotForAngle(angleDeg, n, outerIndex, marginRatio)
+        if (next == outerIndex) return false
+        outerIndex = next
+        return true
+    }
+
+    /** Directly selects an outer slot (used by touch taps). */
+    fun selectOuter(index: Int) {
+        if (index in items.indices) outerIndex = index
+    }
+
+    /** Directly selects an inner candidate (used by touch taps). */
+    fun selectInner(index: Int) {
+        if (index in candidates.indices) innerIndex = index
+    }
+
+    fun pressOuter(): List<Command> {
+        val list = items
+        if (list.isEmpty()) return emptyList()
+        val idx = outerIndex.coerceIn(0, list.lastIndex)
+        val item = list[idx]
+        val commands = ArrayList<Command>(2)
+
+        when (item.action) {
+            RingAction.LETTER -> {
+                if (chineseEnabled) {
+                    composing += item.value
+                    innerIndex = 0
+                    refreshCandidates()
+                } else {
+                    val text = if (shift) item.value.uppercase() else item.value
+                    commands.add(Command.Commit(text))
+                    if (shift) shift = false
+                }
+            }
+
+            RingAction.SHIFT -> {
+                commitCompositionIfAny(commands)
+                shift = !shift
+            }
+
+            RingAction.OPEN_SYMBOLS -> {
+                commitCompositionIfAny(commands)
+                page = Page.SYMBOLS
+                outerIndex = 0
+            }
+
+            RingAction.OPEN_DIGITS -> {
+                commitCompositionIfAny(commands)
+                page = Page.DIGITS
+                outerIndex = 0
+            }
+
+            RingAction.OPEN_MENU -> {
+                commitCompositionIfAny(commands)
+                page = Page.MENU
+                outerIndex = 0
+            }
+
+            RingAction.COMMIT_TEXT -> commands.add(Command.Commit(item.value))
+
+            RingAction.BACKSPACE -> backspace(commands)
+
+            RingAction.SPACE -> commands.add(Command.Commit(" "))
+
+            RingAction.ENTER -> commands.add(Command.Enter)
+
+            RingAction.BACK_TO_LETTERS -> {
+                page = Page.LETTERS
+                outerIndex = 0
+            }
+
+            RingAction.TOGGLE_CHINESE -> {
+                chineseEnabled = !chineseEnabled
+                if (!chineseEnabled) clearComposition()
+            }
+
+            RingAction.SENS_DOWN -> sensitivity = (sensitivity - 1).coerceAtLeast(1)
+
+            RingAction.SENS_UP -> sensitivity = (sensitivity + 1).coerceAtMost(3)
+
+            RingAction.TOGGLE_VIBRATE -> vibrateEnabled = !vibrateEnabled
+
+            RingAction.HIDE -> commands.add(Command.Hide)
+        }
+        return commands
+    }
+
+    // ---------------------------------------------------------------- inner ring
+
+    /** Moves the inner (candidate) selection by [delta]. */
+    fun rotateInner(delta: Int): Boolean {
+        if (!innerVisible) return false
+        val n = candidates.size
+        val next = RingMath.floorModIndex(innerIndex + delta, n)
+        if (next == innerIndex) return false
+        innerIndex = next
+        return true
+    }
+
+    /** Points the right stick at [angleDeg] while the candidate ring is visible. */
+    fun pointInner(angleDeg: Float): Boolean {
+        if (!innerVisible) return false
+        val next = RingMath.slotForAngle(angleDeg, candidates.size, innerIndex, marginRatio)
+        if (next == innerIndex) return false
+        innerIndex = next
+        return true
+    }
+
+    fun pressInner(): List<Command> {
+        if (!innerVisible) return emptyList()
+        val word = candidates.getOrNull(innerIndex.coerceIn(0, candidates.lastIndex)) ?: return emptyList()
+        clearComposition()
+        return listOf(Command.Commit(word))
+    }
+
+    /** Commits the highlighted (or first) candidate, used by hardware shortcuts. */
+    fun commitCurrentCandidate(): List<Command> {
+        if (!innerVisible) return emptyList()
+        return pressInner()
+    }
+
+    // ---------------------------------------------------------------- editing
+
+    /** Backspace: edits the pinyin buffer first, otherwise deletes text. */
+    fun backspace(): List<Command> {
+        val commands = ArrayList<Command>(1)
+        backspace(commands)
+        return commands
+    }
+
+    private fun backspace(commands: MutableList<Command>) {
+        if (page == Page.LETTERS && composing.isNotEmpty()) {
+            composing = composing.dropLast(1)
+            innerIndex = 0
+            refreshCandidates()
+        } else {
+            commands.add(Command.DeleteBackward)
+        }
+    }
+
+    private fun commitCompositionIfAny(commands: MutableList<Command>) {
+        if (composing.isEmpty()) return
+        val text = candidates.firstOrNull() ?: composing
+        commands.add(Command.Commit(text))
+        clearComposition()
+    }
+
+    fun clearComposition() {
+        composing = ""
+        candidates = emptyList()
+        innerIndex = 0
+    }
+
+    private fun refreshCandidates() {
+        candidates = if (composing.isEmpty() || !chineseEnabled) {
+            emptyList()
+        } else {
+            engine?.query(composing, ChineseEngine.DEFAULT_LIMIT) ?: emptyList()
+        }
+        if (candidates.isEmpty()) {
+            innerIndex = 0
+        } else {
+            innerIndex = innerIndex.coerceIn(0, candidates.lastIndex)
+        }
+    }
+
+    // ---------------------------------------------------------------- pages
+
+    private fun letterItems(upper: Boolean): List<RingItem> {
+        val out = ArrayList<RingItem>(30)
+        for (c in 'a'..'z') {
+            out.add(RingItem(if (upper) c.uppercaseChar().toString() else c.toString(), RingAction.LETTER, c.toString()))
+        }
+        out.add(RingItem("!#", RingAction.OPEN_SYMBOLS, functionKey = true))
+        out.add(RingItem("Aa", RingAction.SHIFT, functionKey = true))
+        out.add(RingItem("123", RingAction.OPEN_DIGITS, functionKey = true))
+        out.add(RingItem("⚙", RingAction.OPEN_MENU, functionKey = true))
+        return out
+    }
+
+    private fun symbolItems(): List<RingItem> {
+        val symbols = listOf(
+            "，", "。", "？", "！", "、", "：", "；", "“", "”", "（", "）", "《", "》",
+            "…", "—", "·", "@", "#", "%", "&", "*", "-", "_", "+", "/", "\"",
+        )
+        val out = ArrayList<RingItem>(symbols.size + 4)
+        for (s in symbols) out.add(RingItem(s, RingAction.COMMIT_TEXT, s))
+        out.add(RingItem("⌫", RingAction.BACKSPACE, functionKey = true))
+        out.add(RingItem("␣", RingAction.SPACE, functionKey = true))
+        out.add(RingItem("⏎", RingAction.ENTER, functionKey = true))
+        out.add(RingItem("abc", RingAction.BACK_TO_LETTERS, functionKey = true))
+        return out
+    }
+
+    private fun digitItems(): List<RingItem> {
+        val keys = listOf("1", "2", "3", "4", "5", "6", "7", "8", "9", "0", ".", "-", "+", "/", ":", "*", "(", ")", "=")
+        val out = ArrayList<RingItem>(keys.size + 4)
+        for (k in keys) out.add(RingItem(k, RingAction.COMMIT_TEXT, k))
+        out.add(RingItem("⌫", RingAction.BACKSPACE, functionKey = true))
+        out.add(RingItem("␣", RingAction.SPACE, functionKey = true))
+        out.add(RingItem("⏎", RingAction.ENTER, functionKey = true))
+        out.add(RingItem("abc", RingAction.BACK_TO_LETTERS, functionKey = true))
+        return out
+    }
+
+    private fun menuItems(): List<RingItem> {
+        return listOf(
+            RingItem("中/英", RingAction.TOGGLE_CHINESE, functionKey = true),
+            RingItem("灵敏-", RingAction.SENS_DOWN, functionKey = true),
+            RingItem("灵敏+", RingAction.SENS_UP, functionKey = true),
+            RingItem(if (vibrateEnabled) "震动开" else "震动关", RingAction.TOGGLE_VIBRATE, functionKey = true),
+            RingItem("隐藏", RingAction.HIDE, functionKey = true),
+            RingItem("返回", RingAction.BACK_TO_LETTERS, functionKey = true),
+        )
+    }
+}

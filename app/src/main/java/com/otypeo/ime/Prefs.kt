@@ -1,0 +1,9 @@
+package com.otypeo.ime
+
+/** SharedPreferences keys shared by the IME service and the setup activity. */
+object Prefs {
+    const val NAME = "otypeo_prefs"
+    const val KEY_CHINESE = "chinese_enabled"
+    const val KEY_SENSITIVITY = "stick_sensitivity"
+    const val KEY_VIBRATE = "vibrate_enabled"
+}

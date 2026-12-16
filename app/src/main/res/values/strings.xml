@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">OtypeO</string>
+    <string name="ime_name">OtypeO 环形手柄输入法</string>
+    <string name="subtype_label">OtypeO（中/英）</string>
+</resources>

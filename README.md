@@ -1,0 +1,143 @@
+# OtypeO
+
+手柄友好的 Android 环形输入法（IME）。点开任意输入框时，会在光标周围弹出一个圆环键盘：外环是 30 个按键（`a`–`z`、`!#`、`Aa`、`123`、`⚙`），左摇杆转动选择、按下左摇杆（L3）或 A 确认；中文拼音模式下确认字母后，内环弹出候选字，右摇杆转动选择、按下右摇杆（R3）上屏。
+
+| 外环 + 中文候选内环 | 设置菜单 |
+| --- | --- |
+| ![ring](docs/screenshot-ring.png) | ![menu](docs/screenshot-menu.png) |
+
+## 特性
+
+- **外环 30 键**：26 个字母 + `!#`（符号页）、`Aa`（Shift）、`123`（数字页）、`⚙`（设置菜单）。
+- **中文拼音输入**：内置离线词典（49,203 条，含单字与 1–4 字词组），两遍查询（完整拼音优先、前缀补全其次），按词去重，默认 12 个候选。
+- **光标跟随**：通过 `CursorAnchorInfo` 读取光标位置（取光标标记竖直中点），环形悬浮窗随之移动并在屏幕边缘自动钳制。
+- **不挤压、不遮挡下层 App**：环形键盘画在一个可获焦的 `TYPE_APPLICATION_OVERLAY` 悬浮窗中，框架 IME 窗口保持 1×1 不可见；App 布局完全不受 IME insets 影响。
+- **手感细节**：选中项放大 + 回弹动画、径向渐变底衬、确认触觉反馈（`CLOCK_TICK`）、摇杆死区与按角度滞回。
+- **触摸回退**：环形上的每个气泡也可直接点击；右下/左上菜单可直接点选。
+
+## 手柄操作
+
+| 输入 | 动作 |
+| --- | --- |
+| 左摇杆（X/Y 轴，按角度） | 外环选择字母 / 功能键（绝对方向定位） |
+| 十字键 / 方向键 / L1、R1 | 外环逐格旋转（±1） |
+| 按下左摇杆（L3） / A / 十字键中心 / Enter | 确认外环当前项 |
+| 右摇杆（Z/RZ 轴，回退 RX/RY） | 内环候选字选择（绝对方向定位） |
+| 按下右摇杆（R3） / Tab | 确认内环当前候选（上屏） |
+| PageUp / PageDown | 内环逐格旋转（±1） |
+| B / Del | 退格（有拼音缓冲时删缓冲，否则删文本） |
+| X | 空格（候选环打开时确认当前候选） |
+| Y | 回车 / 发送（按输入框 `imeOptions` 走编辑器动作） |
+| 最长按键 A / B / Y | 返回键（在悬浮窗上）触发隐藏键盘 |
+| 触摸气泡 | 直接点选对应项 |
+
+> 悬浮窗只接受环形窗口范围内的触摸；其余区域触摸会落到下层 App。触摸 App 窗口会让悬浮窗失去焦点，此时摇杆输入需重新点一下输入框（或重新唤起环）才恢复。
+
+## 设置菜单（外环 `⚙`）
+
+- `中/英`：切换中文拼音 / 英文直出
+- `灵敏-` / `灵敏+`：摇杆死区灵敏度 1–3（默认 2）
+- `震动开/关`：触觉反馈开关
+- `隐藏`：收起环形键盘
+- `返回`：回到字母环
+
+设置保存在 `otypeo_prefs`，与主界面「中文拼音模式」开关实时同步。
+
+## 权限与使用
+
+1. 安装 Debug APK（`app/build/outputs/apk/debug/app-debug.apk`）。
+2. 打开 OtypeO App，依次完成：
+   - ① 在系统设置中启用 OtypeO 输入法
+   - ② 设为当前输入法
+   - ③ 授予「显示在其他应用的上层」（悬浮窗）权限
+3. 在任意输入框点一下，光环出现在光标周围，即可用手柄输入。
+
+> MIUI 等系统在 APK 覆盖安装或强杀进程后可能把默认输入法重置回系统输入法，重新执行第 ② 步即可。
+
+命令行验证步骤（可选）：
+
+```powershell
+adb install -r app\build\outputs\apk\debug\app-debug.apk
+adb shell ime enable com.otypeo.ime/.OtypeoImeService
+adb shell ime set com.otypeo.ime/.OtypeoImeService
+```
+
+## 架构说明
+
+```
+MainActivity (设置向导 + 测试框)
+      │  SharedPreferences: otypeo_prefs
+      ▼
+OtypeoImeService (IME，1×1 不可见窗口，持有 InputConnection / EditorInfo)
+      │  回调命令: Command.Commit / DeleteBackward / Enter / Hide
+      ▼
+RingKeyboardView (自绘环形键盘 + 摇杆/按键/触摸处理)
+      │  状态
+      ▼
+RingController (纯 Kotlin 状态机: 页面、拼音缓冲、候选、设置)
+      ├── ChineseEngine (读取 assets/dict.txt，两遍查询)
+      ├── GamepadKeyMapper / RingMath (纯函数，可单测)
+      └── RingKeyboardView 作为 TYPE_APPLICATION_OVERLAY 悬浮窗显示
+```
+
+关键点：悬浮窗设置了 `FLAG_NOT_TOUCH_MODAL | FLAG_LAYOUT_IN_SCREEN | FLAG_LAYOUT_NO_LIMITS | FLAG_ALT_FOCUSABLE_IM`。
+
+- 窗口可获焦 → 手柄的按键以及**摇杆 Axis 的 MotionEvent** 都会派发到环上；
+- `FLAG_ALT_FOCUSABLE_IM` 让 `WindowManager.LayoutParams.mayUseInputMethod(flags)` 返回 `false`，悬浮窗的 `ViewRootImpl` 获焦时**不会**向 IMMS 上报 `WINDOW_FOCUS_GAIN`，因此 IMMS 仍把下层 App 当作当前编辑器：输入会话（`InputConnection`）保持有效，IME 窗口保持隐藏状态，App 也不会被 IME insets 压缩尺寸；
+- 悬浮窗本身只有环形包围盒大小（约 910px 方块），位于光标附近；其余区域触摸穿透到 App（对 Android 12+ 未受信悬浮窗的触摸限制仅影响窗口外穿透触摸，手柄操作不受影响）。
+
+若用户尚未授予悬浮窗权限，服务会退化为把环形直接画在全屏透明 IME 窗口内（此时摇杆 MotionEvent 可能收不到，仅键盘事件可用），并在主界面提示授权。
+
+## 构建与测试
+
+环境：Windows + PowerShell 7，JDK 17+，Android SDK（compileSdk 36 / build-tools 36.0.0），Gradle Wrapper 9.6.0，AGP 9.5.0（内置 Kotlin）。
+
+```powershell
+# 单元测试（24 项）+ 构建 Debug APK
+.\gradlew.bat testDebugUnitTest assembleDebug --console=plain
+```
+
+产物：`app/build/outputs/apk/debug/app-debug.apk`。
+
+## 离线词典
+
+`app/src/main/assets/dict.txt` 每行格式 `拼音\t词频\t词语`，按词频降序。由 `tools/build_dict.py` 生成，原始数据来自（均为 MIT 许可）：
+
+- [mozillazg/pinyin-data](https://github.com/mozillazg/pinyin-data)（单字读音）
+- [mozillazg/phrase-pinyin-data](https://github.com/mozillazg/phrase-pinyin-data)（词组读音）
+- [fxsjy/jieba](https://github.com/fxsjy/jieba)（词频 `dict.txt`）
+
+重新生成：
+
+```powershell
+# raw 目录需包含 char_pinyin.txt、phrase_pinyin.txt、jieba_dict.txt
+python tools\build_dict.py <raw_dir> app\src\main\assets\dict.txt
+```
+
+许可与署名详见 [NOTICE.md](NOTICE.md)。
+
+## 项目结构
+
+```
+app/src/main/java/com/otypeo/ime/
+  MainActivity.kt        设置向导、状态检查、测试输入框
+  OtypeoImeService.kt    IME 服务：窗口/悬浮窗、光标锚定、命令执行、设置与词典加载
+  RingKeyboardView.kt    环形键盘自绘与输入事件处理
+  RingController.kt      纯 Kotlin 状态机（页面、拼音缓冲、候选、命令）
+  ChineseEngine.kt       拼音词典加载与候选查询
+  GamepadInput.kt        手柄键码映射
+  RingMath.kt            角度→槽位映射（含滞回）
+  Prefs.kt               SharedPreferences 常量
+app/src/main/assets/dict.txt   离线词典（911 KiB）
+app/src/test/java/...          单元测试（RingController、GamepadKeyMapper 等）
+tools/build_dict.py            词典生成脚本
+docs/                          真机截图
+```
+
+## 已知限制 / 后续可做
+
+- 每次 `adb install -r` 或强杀进程后部分系统（如 MIUI）会重置默认输入法，需要重新设为当前输入法。
+- 触摸下层 App 后悬浮窗失去焦点，摇杆将不再被环接收；重新点击输入框/唤起即可。
+- 悬浮窗与 IME 的这套组合依赖 Android 对悬浮窗焦点与 `mayUseInputMethod` 的行为，在个别定制 ROM 上可能需要适配。
+- 暂未提供英文联想、表情面板与长按连续删除。
+- 未在电梯/游戏内自定义渲染输入框（无 `CursorAnchorInfo`）环境做专门适配，此时环回退到屏幕中下部默认位置。
