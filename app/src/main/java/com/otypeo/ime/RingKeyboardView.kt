@@ -510,13 +510,10 @@ class RingKeyboardView(context: Context) : View(context) {
         paint.color = 0x380A0D16
         canvas.drawCircle(cx, cy, outerR, paint)
 
-        // Ring tracks: a tight dotted track for the hidden slots and a faint orbit track.
-        val dotR = outerR * DOT_RING_RATIO
+        // Ring track: hidden-slot dots sit on the same orbit as the big bubbles.
         paint.style = Paint.Style.STROKE
         paint.strokeWidth = dp(1.5f)
         paint.color = 0x38FFFFFF
-        canvas.drawCircle(cx, cy, dotR, paint)
-        paint.color = 0x1AFFFFFF
         canvas.drawCircle(cx, cy, outerR, paint)
     }
 
@@ -545,17 +542,16 @@ class RingKeyboardView(context: Context) : View(context) {
         // Draw far bubbles first and the selected bubble last, so overlapping
         // neighbours always sit behind the bigger bubbles closer to the selection.
         val order = (0 until n).sortedByDescending { slotDistance(it, sel, n) }
-        val dotR = outerR * DOT_RING_RATIO
         for (i in order) {
             if (i == sel) continue
             val a = Math.toRadians(-90.0 + i * step)
             val cosA = cos(a).toFloat()
             val sinA = sin(a).toFloat()
             if (windowed && slotDistance(i, sel, n) > WINDOW_NEIGHBORS) {
-                // Hidden slots collapse into small dots packed on the tighter dot track.
+                // Hidden slots collapse into small dots on the same orbit as the bubbles.
                 paint.style = Paint.Style.FILL
                 paint.color = 0x66FFFFFF
-                canvas.drawCircle(cx + dotR * cosA, cy + dotR * sinA, dp(2.4f), paint)
+                canvas.drawCircle(cx + outerR * cosA, cy + outerR * sinA, dp(2.4f), paint)
                 continue
             }
             val x = cx + outerR * cosA
@@ -841,8 +837,6 @@ class RingKeyboardView(context: Context) : View(context) {
         const val OUTER_RADIUS_FRACTION = 0.19f
         /** Upper bound for the outer ring radius, in dp. */
         const val OUTER_RADIUS_MAX_DP = 76f
-        /** Hidden-slot dots are drawn on a tighter inner circle at this fraction of the orbit. */
-        const val DOT_RING_RATIO = 0.80f
         /** Inner candidate ring radius relative to the outer ring. */
         const val INNER_RATIO = 0.62f
         /** Extra half-size around the outer ring that the overlay window must cover (dp). */
