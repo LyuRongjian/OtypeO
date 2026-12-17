@@ -952,6 +952,10 @@ class RingKeyboardView(context: Context) : View(context) {
                 color = hiddenTextColor,
                 bold = true,
                 maxWidth = hiddenMaxWidth,
+                // Dark outline keeps yellow labels legible on white/light backgrounds
+                // while staying invisible on dark backgrounds (no gray halo/backing).
+                outlineColor = TEXT_OUTLINE,
+                outlineWidth = sizePx * 0.14f,
             )
         }
 
@@ -1210,9 +1214,12 @@ class RingKeyboardView(context: Context) : View(context) {
         val slidingLetters = touchActive && !touchInner && controller.page == Page.LETTERS
         val letterY = cy - r * if (slidingLetters) 0.18f else 0.10f
         val letterScale = if (controller.largeText) 1.18f else 1f
+        val letterSize = min(dp(30f) * letterScale, r * 1.0f)
         drawTextCentered(
-            canvas, item.label, cx, letterY,
-            min(dp(30f) * letterScale, r * 1.0f), withAlpha(COLOR_TEXT, textAlpha), bold = true, maxWidth = r * 1.42f,
+            canvas, item.label, cx, letterY, letterSize,
+            withAlpha(COLOR_TEXT, textAlpha), bold = true, maxWidth = r * 1.42f,
+            outlineColor = TEXT_OUTLINE,
+            outlineWidth = letterSize * 0.10f,
         )
         if (slidingLetters) {
             val labelWidth = min(textPaint.measureText(item.label), r * 0.92f)
@@ -1225,10 +1232,13 @@ class RingKeyboardView(context: Context) : View(context) {
             paint.strokeCap = Paint.Cap.BUTT
         }
         val sub = if (controller.chineseEnabled) "中" else "EN"
+        val subSize = min(dp(9.5f), r * 0.24f)
         drawTextCentered(
             canvas, sub, cx, cy + r * if (slidingLetters) 0.60f else 0.46f,
-            min(dp(9.5f), r * 0.24f), withAlpha(COLOR_MUTED, (255f * min(1f, opacity + 0.45f)).toInt()),
+            subSize, withAlpha(COLOR_MUTED, (255f * min(1f, opacity + 0.45f)).toInt()),
             bold = false, maxWidth = r * 1.0f,
+            outlineColor = TEXT_OUTLINE,
+            outlineWidth = subSize * 0.12f,
         )
     }
 
@@ -1241,6 +1251,8 @@ class RingKeyboardView(context: Context) : View(context) {
         color: Int,
         bold: Boolean,
         maxWidth: Float = 0f,
+        outlineColor: Int = 0,
+        outlineWidth: Float = 0f,
     ) {
         var size = sizePx
         textPaint.textSize = size
@@ -1252,9 +1264,18 @@ class RingKeyboardView(context: Context) : View(context) {
                 textPaint.textSize = size
             }
         }
-        textPaint.color = color
         val fm = textPaint.fontMetrics
         val baseline = centerY - (fm.ascent + fm.descent) / 2f
+        if (outlineColor != 0 && outlineWidth > 0f) {
+            textPaint.style = Paint.Style.STROKE
+            textPaint.strokeJoin = Paint.Join.ROUND
+            textPaint.strokeWidth = outlineWidth
+            textPaint.color = outlineColor
+            canvas.drawText(text, x, baseline, textPaint)
+        }
+        textPaint.style = Paint.Style.FILL
+        textPaint.strokeWidth = 0f
+        textPaint.color = color
         canvas.drawText(text, x, baseline, textPaint)
     }
 
@@ -1302,6 +1323,7 @@ class RingKeyboardView(context: Context) : View(context) {
 
         private val COLOR_ACCENT = 0xFFFFC857.toInt()
         private val COLOR_ACCENT_FUNC = 0xFFFFD780.toInt()
+        private val TEXT_OUTLINE = 0xE61A1710.toInt()
         private val COLOR_CYAN = 0xFF4DD0E1.toInt()
         private val COLOR_PANEL = 0xE6151924.toInt()
         private val COLOR_FUNC = 0xE6242B3C.toInt()
