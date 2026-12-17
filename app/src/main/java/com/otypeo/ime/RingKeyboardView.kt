@@ -921,8 +921,8 @@ class RingKeyboardView(context: Context) : View(context) {
     /**
      * Letter dial: the selected slot and its ±2 neighbours are spread out on the
      * orbit (0°, ±21°, ±41°) so the three big bubbles (selected + immediate
-     * neighbours) have room to grow; the 25 hidden slots are packed as small dots
-     * on the same orbit, ~11° apart.
+     * neighbours) have room to grow; the 25 hidden slots are packed as compact
+     * semi-transparent yellow labels on the same orbit, ~11° apart.
      */
     private fun drawLetterDial(canvas: Canvas, bounce: Float, items: List<RingItem>, n: Int, sel: Int) {
         val step = 360.0 / n
@@ -931,13 +931,23 @@ class RingKeyboardView(context: Context) : View(context) {
         val bigR = letterBigBubbleRadius()
         val smallR = bigR * WINDOW_NEIGHBOR2_FRAC
 
-        // Hidden slots: semi-transparent yellow dots on the same orbit, packed into the remaining arc.
-        paint.style = Paint.Style.FILL
-        paint.color = withAlpha(COLOR_ACCENT, 0x66)
-        val dotR = dp(2.4f)
+        // Hidden slots: compact semi-transparent yellow labels on the same orbit.
+        val hiddenTextSize = min(dp(11f), outerR * 0.132f)
+        val hiddenTextColor = withAlpha(COLOR_ACCENT, 0xAA)
+        val hiddenMaxWidth = dp(13.5f)
         for (u in 3 until n - 2) {
+            val i = RingMath.floorModIndex(sel + u, n)
             val a = Math.toRadians(baseAngle + offset[u])
-            canvas.drawCircle(cx + outerR * cos(a).toFloat(), cy + outerR * sin(a).toFloat(), dotR, paint)
+            drawTextCentered(
+                canvas = canvas,
+                text = items[i].label,
+                x = cx + outerR * cos(a).toFloat(),
+                centerY = cy + outerR * sin(a).toFloat(),
+                sizePx = hiddenTextSize,
+                color = hiddenTextColor,
+                bold = false,
+                maxWidth = hiddenMaxWidth,
+            )
         }
 
         // Draw the ±2 bubbles first, then the ±1 neighbours, then the selected one on top.
