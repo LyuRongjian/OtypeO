@@ -223,6 +223,42 @@ class RingControllerTest {
     }
 
     @Test
+    fun symbolsAndDigitsArePagedIntoReadableBubbleGroups() {
+        val c = controllerWithEngine()
+        c.selectOuter(26) // !#
+        c.pressOuter()
+        assertEquals(Page.SYMBOLS, c.page)
+        assertEquals(14, c.items.size)
+        val next = c.items.indexOfFirst { it.action == RingAction.NEXT_SYMBOLS }
+        assertTrue(next >= 0)
+        c.selectOuter(next)
+        c.pressOuter()
+        assertEquals(1, c.symbolPage)
+        assertEquals(14, c.items.size)
+        c.selectOuter(c.items.indexOfFirst { it.action == RingAction.NEXT_SYMBOLS })
+        c.pressOuter()
+        assertEquals(2, c.symbolPage)
+        assertEquals(13, c.items.size)
+        c.selectOuter(c.items.indexOfFirst { it.action == RingAction.NEXT_SYMBOLS })
+        c.pressOuter()
+        assertEquals(0, c.symbolPage)
+
+        c.selectOuter(c.items.indexOfFirst { it.action == RingAction.BACK_TO_LETTERS })
+        c.pressOuter()
+        c.selectOuter(28) // 123
+        c.pressOuter()
+        assertEquals(Page.DIGITS, c.page)
+        assertEquals(15, c.items.size)
+        c.selectOuter(c.items.indexOfFirst { it.action == RingAction.NEXT_DIGITS })
+        c.pressOuter()
+        assertEquals(1, c.digitPage)
+        assertEquals(14, c.items.size)
+        c.selectOuter(c.items.indexOfFirst { it.action == RingAction.NEXT_DIGITS })
+        c.pressOuter()
+        assertEquals(0, c.digitPage)
+    }
+
+    @Test
     fun menuTogglesSettingsAndHides() {
         val c = controllerWithEngine()
         c.selectOuter(29) // gear

@@ -31,6 +31,8 @@ enum class RingAction {
     PREVIEW_MORE,
     TOGGLE_LARGE_TEXT,
     HIDE,
+    NEXT_SYMBOLS,
+    NEXT_DIGITS,
 }
 
 data class RingItem(
@@ -44,9 +46,6 @@ object RingMath {
     /** Spread angles (degrees from the selected slot) of the two visible neighbours on each side. */
     const val WINDOW_SPREAD_1 = 21f
     const val WINDOW_SPREAD_2 = 41f
-    /** Extra clearance past the ±2 bubbles so the first hidden label clears their rim. */
-    const val WINDOW_HIDDEN_GAP = 7f
-    const val WINDOW_HIDDEN_START = WINDOW_SPREAD_2 + WINDOW_HIDDEN_GAP
 
     /**
      * Visual angular offset (degrees, clockwise positive) of the slot [u] steps
@@ -54,9 +53,8 @@ object RingMath {
      *
      * The selected slot and its two neighbours on each side are spread out
      * (0°, ±21°, ±41°) so big bubbles have room; all remaining hidden slots
-     * are evenly packed as readable labels on the rest of the circle, with a
-     * clearance gap past the ±2 bubbles. Returning offsets are strictly
-     * increasing for u = 0..n-1.
+     * are evenly packed as readable labels on the rest of the circle. Returning
+     * offsets are strictly increasing for u = 0..n-1.
      */
     fun windowOffsetDeg(u: Int, n: Int): Float {
         if (n <= 0) return 0f
@@ -72,8 +70,8 @@ object RingMath {
                 if (hidden <= 0) {
                     -WINDOW_SPREAD_2
                 } else {
-                    val step = (360f - 2f * WINDOW_HIDDEN_START) / hidden
-                    WINDOW_HIDDEN_START + (uu - 3 + 0.5f) * step
+                    val step = (360f - 2f * WINDOW_SPREAD_2) / hidden
+                    WINDOW_SPREAD_2 + (uu - 3 + 0.5f) * step
                 }
             }
         }
@@ -214,6 +212,11 @@ class RingController(
         private set
     var innerIndex: Int = 0
         private set
+    /** Current page inside the symbol / digit rings (labels are paged so every bubble stays large). */
+    var symbolPage: Int = 0
+        private set
+    var digitPage: Int = 0
+        private set
 
     /** Number of inner candidate pages (1-based count; 0 when no candidates). */
     val innerPageCount: Int
@@ -234,8 +237,8 @@ class RingController(
     val items: List<RingItem>
         get() = when (page) {
             Page.LETTERS -> letterItems(shift)
-            Page.SYMBOLS -> symbolItems()
-            Page.DIGITS -> digitItems()
+            Page.SYMBOLS -> symbolItems(symbolPage)
+            Page.DIGITS -> digitItems(digitPage)
             Page.MENU -> menuItems()
         }
 
@@ -277,6 +280,8 @@ class RingController(
         innerPage = 0
         outerIndex = 0
         innerIndex = 0
+        symbolPage = 0
+        digitPage = 0
     }
 
     // ---------------------------------------------------------------- outer ring
@@ -295,9 +300,7 @@ class RingController(
     fun pointOuter(angleDeg: Float): Boolean {
         val n = items.size
         if (n == 0) return false
-        // Every outer page uses the same fanned window dial (big selected/±1 trio),
-        // so map the stick to the visually drawn slots there.
-        val next = if (n >= 6) {
+        val next = if (page == Page.LETTERS && n >= 6) {
             RingMath.slotForVisualAngle(angleDeg, n, outerIndex, marginRatio)
         } else {
             RingMath.slotForAngle(angleDeg, n, outerIndex, marginRatio)
@@ -345,18 +348,30 @@ class RingController(
             RingAction.OPEN_SYMBOLS -> {
                 commitCompositionIfAny(commands)
                 page = Page.SYMBOLS
+                symbolPage = 0
                 outerIndex = 0
             }
 
             RingAction.OPEN_DIGITS -> {
                 commitCompositionIfAny(commands)
                 page = Page.DIGITS
+                digitPage = 0
                 outerIndex = 0
             }
 
             RingAction.OPEN_MENU -> {
                 commitCompositionIfAny(commands)
                 page = Page.MENU
+                outerIndex = 0
+            }
+
+            RingAction.NEXT_SYMBOLS -> {
+                symbolPage = (symbolPage + 1) % SYMBOL_PAGES
+                outerIndex = 0
+            }
+
+            RingAction.NEXT_DIGITS -> {
+                digitPage = (digitPage + 1) % DIGIT_PAGES
                 outerIndex = 0
             }
 
@@ -529,28 +544,39 @@ class RingController(
         return out
     }
 
-    private fun symbolItems(): List<RingItem> {
-        val symbols = listOf(
-            "，", "。", "？", "！", "、", "：", "；", "“", "”", "（", "）", "《", "》",
-            "…", "—", "·", "@", "#", "%", "&", "*", "-", "_", "+", "/", "\"",
-        )
-        val out = ArrayList<RingItem>(symbols.size + 4)
-        for (s in symbols) out.add(RingItem(s, RingAction.COMMIT_TEXT, s))
+    private val SYMBOLS = listOf(
+        "，", "。", "？", "！", "、", "：", "；", "“", "”", "（", "）", "《", "》",
+        "…", "—", "·", "@", "#", "%", "&", "*", "-", "_", "+", "/", "\"",
+    )
+
+    private val DIGIT_KEYS = listOf(
+        "1", "2", "3", "4", "5", "6", "7", "8", "9", "0",
+        ".", "-", "+", "/", ":", "*", "(", ")", "=",
+    )
+
+    private fun symbolItems(pageIndex: Int): List<RingItem> {
+        val from = pageIndex * SYMBOL_PAGE_SIZE
+        val slice = SYMBOLS.subList(from.coerceAtMost(SYMBOLS.size), (from + SYMBOL_PAGE_SIZE).coerceAtMost(SYMBOLS.size))
+        val out = ArrayList<RingItem>(slice.size + 5)
+        for (s in slice) out.add(RingItem(s, RingAction.COMMIT_TEXT, s))
         out.add(RingItem("⌫", RingAction.BACKSPACE, functionKey = true))
         out.add(RingItem("␣", RingAction.SPACE, functionKey = true))
         out.add(RingItem("⏎", RingAction.ENTER, functionKey = true))
         out.add(RingItem("abc", RingAction.BACK_TO_LETTERS, functionKey = true))
+        out.add(RingItem("更多", RingAction.NEXT_SYMBOLS, functionKey = true))
         return out
     }
 
-    private fun digitItems(): List<RingItem> {
-        val keys = listOf("1", "2", "3", "4", "5", "6", "7", "8", "9", "0", ".", "-", "+", "/", ":", "*", "(", ")", "=")
-        val out = ArrayList<RingItem>(keys.size + 4)
-        for (k in keys) out.add(RingItem(k, RingAction.COMMIT_TEXT, k))
+    private fun digitItems(pageIndex: Int): List<RingItem> {
+        val from = pageIndex * DIGIT_PAGE_SIZE
+        val slice = DIGIT_KEYS.subList(from.coerceAtMost(DIGIT_KEYS.size), (from + DIGIT_PAGE_SIZE).coerceAtMost(DIGIT_KEYS.size))
+        val out = ArrayList<RingItem>(slice.size + 5)
+        for (k in slice) out.add(RingItem(k, RingAction.COMMIT_TEXT, k))
         out.add(RingItem("⌫", RingAction.BACKSPACE, functionKey = true))
         out.add(RingItem("␣", RingAction.SPACE, functionKey = true))
         out.add(RingItem("⏎", RingAction.ENTER, functionKey = true))
         out.add(RingItem("abc", RingAction.BACK_TO_LETTERS, functionKey = true))
+        out.add(RingItem("更多", RingAction.NEXT_DIGITS, functionKey = true))
         return out
     }
 
@@ -577,5 +603,11 @@ class RingController(
         const val INNER_PAGE_SIZE = 12
         /** How many candidates are fetched per pinyin buffer (spanning all pages). */
         const val MAX_CANDIDATES = 120
+        /** Symbols per page (keeps every bubble large enough to read). */
+        const val SYMBOL_PAGE_SIZE = 9
+        const val SYMBOL_PAGES = 3
+        /** Digit/symbol keys per page. */
+        const val DIGIT_PAGE_SIZE = 10
+        const val DIGIT_PAGES = 2
     }
 }
