@@ -44,15 +44,19 @@ object RingMath {
     /** Spread angles (degrees from the selected slot) of the two visible neighbours on each side. */
     const val WINDOW_SPREAD_1 = 21f
     const val WINDOW_SPREAD_2 = 41f
+    /** Extra clearance past the ±2 bubbles so the first hidden label clears their rim. */
+    const val WINDOW_HIDDEN_GAP = 7f
+    const val WINDOW_HIDDEN_START = WINDOW_SPREAD_2 + WINDOW_HIDDEN_GAP
 
     /**
      * Visual angular offset (degrees, clockwise positive) of the slot [u] steps
      * clockwise from the selected slot on a dial of [n] slots.
      *
      * The selected slot and its two neighbours on each side are spread out
-     * (0°, ±21°, ±41°) so big bubbles have room; all remaining hidden slots are
-     * packed as evenly spaced dots on the rest of the circle (~11° apart for
-     * n = 30). Returning offsets are strictly increasing for u = 0..n-1.
+     * (0°, ±21°, ±41°) so big bubbles have room; all remaining hidden slots
+     * are evenly packed as readable labels on the rest of the circle, with a
+     * clearance gap past the ±2 bubbles. Returning offsets are strictly
+     * increasing for u = 0..n-1.
      */
     fun windowOffsetDeg(u: Int, n: Int): Float {
         if (n <= 0) return 0f
@@ -68,8 +72,8 @@ object RingMath {
                 if (hidden <= 0) {
                     -WINDOW_SPREAD_2
                 } else {
-                    val step = (360f - 2f * WINDOW_SPREAD_2) / hidden
-                    WINDOW_SPREAD_2 + (uu - 3 + 0.5f) * step
+                    val step = (360f - 2f * WINDOW_HIDDEN_START) / hidden
+                    WINDOW_HIDDEN_START + (uu - 3 + 0.5f) * step
                 }
             }
         }
@@ -291,7 +295,9 @@ class RingController(
     fun pointOuter(angleDeg: Float): Boolean {
         val n = items.size
         if (n == 0) return false
-        val next = if (page == Page.LETTERS && n >= 6) {
+        // Every outer page uses the same fanned window dial (big selected/±1 trio),
+        // so map the stick to the visually drawn slots there.
+        val next = if (n >= 6) {
             RingMath.slotForVisualAngle(angleDeg, n, outerIndex, marginRatio)
         } else {
             RingMath.slotForAngle(angleDeg, n, outerIndex, marginRatio)

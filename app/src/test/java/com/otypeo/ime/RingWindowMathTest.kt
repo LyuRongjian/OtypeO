@@ -26,7 +26,8 @@ class RingWindowMathTest {
         assertEquals(-21f, RingMath.windowOffsetDeg(29, 30), 0.001f)
         assertEquals(-41f, RingMath.windowOffsetDeg(28, 30), 0.001f)
 
-        // Hidden dots fill the remaining 278° with 25 evenly spaced slots (~11.12° apart).
+        // Hidden labels fill the remaining 264° with 25 evenly spaced slots (~10.56° apart),
+        // leaving extra clearance past the ±2 bubble rims.
         val step = RingMath.windowOffsetDeg(4, 30) - RingMath.windowOffsetDeg(3, 30)
         assertTrue("dot step should be tighter than 12°: $step", step < 12f)
         assertTrue("first dot just past +41°", RingMath.windowOffsetDeg(3, 30) > 41f)

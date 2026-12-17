@@ -147,8 +147,9 @@ class RingControllerTest {
     @Test
     fun pointingSticksSelectSlots() {
         val c = controllerWithEngine()
-        // Left stick right -> slot 7 ('h')
-        assertTrue(c.pointOuter(0f))
+        // Left stick aimed at the visual position of slot 7 ('h') on the spread dial.
+        val hAngle = -90f + RingMath.windowOffsetDeg(7, 30)
+        assertTrue(c.pointOuter(hAngle))
         assertEquals(7, c.outerIndex)
         c.pressOuter()
         assertEquals("h", c.composing)
