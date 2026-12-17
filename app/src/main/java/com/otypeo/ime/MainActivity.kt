@@ -31,6 +31,7 @@ class MainActivity : Activity() {
     private lateinit var statusView: TextView
     private lateinit var overlayButton: TextView
     private lateinit var chineseSwitch: Switch
+    private lateinit var largeTextSwitch: Switch
     private lateinit var editTest: EditText
 
     private val density get() = resources.displayMetrics.density
@@ -124,6 +125,17 @@ class MainActivity : Activity() {
         }, top = 14)
         content.addView(chineseSwitch)
 
+        largeTextSwitch = margin(Switch(this).apply {
+            text = "大字模式（老花眼更友好）"
+            textSize = 15f
+            setTextColor(COLOR_TEXT)
+            isChecked = prefs.getBoolean(Prefs.KEY_LARGE_TEXT, false)
+            setOnCheckedChangeListener { _, checked ->
+                prefs.edit().putBoolean(Prefs.KEY_LARGE_TEXT, checked).apply()
+            }
+        }, top = 8)
+        content.addView(largeTextSwitch)
+
         content.addView(margin(TextView(this).apply {
             text = "手柄操作\n" +
                 "• 左摇杆：在外环转动选择字母 / 功能键\n" +
@@ -135,7 +147,7 @@ class MainActivity : Activity() {
                 "• 长按中间圆不动 3 秒：按下时中心圆外侧是满圈进度条，随后倒着缩短，走完收起键盘\n" +
                 "• B 退格 · X 空格 · Y 回车 · 十字键逐格移动\n" +
                 "• 触摸：在环上滑动选择（像转盘电话），中心圆同步显示当前字母并加下划线，抬手确认后下划线消失\n" +
-                "• 齿轮 ⚙：切换中/英、灵敏度、候选气泡浓淡、震动、隐藏键盘"
+                "• 齿轮 ⚙：切换中/英、灵敏度、候选气泡浓淡、震动、大字模式、隐藏键盘"
             textSize = 13.5f
             setTextColor(COLOR_MUTED)
             setLineSpacing(dp(3f).toFloat(), 1f)
@@ -156,6 +168,10 @@ class MainActivity : Activity() {
         val saved = prefs.getBoolean(Prefs.KEY_CHINESE, true)
         if (chineseSwitch.isChecked != saved) {
             chineseSwitch.isChecked = saved
+        }
+        val savedLarge = prefs.getBoolean(Prefs.KEY_LARGE_TEXT, false)
+        if (largeTextSwitch.isChecked != savedLarge) {
+            largeTextSwitch.isChecked = savedLarge
         }
     }
 

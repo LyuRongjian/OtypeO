@@ -108,7 +108,10 @@ class OtypeoImeService : InputMethodService() {
         applyPrefsToController()
         v.controller.setEngine(engine)
         v.onCommand = { commands -> executeCommands(commands) }
-        v.onSettingsChanged = { persistSettings() }
+        v.onSettingsChanged = {
+            persistSettings()
+            positionOverlay()
+        }
         v.onBackRequested = {
             requestHideSelf(0)
         }
@@ -249,9 +252,11 @@ class OtypeoImeService : InputMethodService() {
     /** Half-size of the square overlay window, matching RingKeyboardView geometry. */
     private fun overlayRadiusPx(): Float {
         val dm = resources.displayMetrics
+        val v = keyboard
         val outerR = RingKeyboardView.outerRingRadiusPx(
             minOf(dm.widthPixels, dm.heightPixels).toFloat(),
             dm.density,
+            v?.controller?.largeText ?: false,
         )
         return outerR + RingKeyboardView.ringExtentPx(dm.density)
     }
@@ -274,9 +279,12 @@ class OtypeoImeService : InputMethodService() {
         val cy = targetY.coerceIn(r, maxOf(r, sh - r))
         val newX = (cx - r).toInt()
         val newY = (cy - r).toInt()
-        if (lp.x == newX && lp.y == newY) return
+        val side = (r * 2f).toInt()
+        if (lp.x == newX && lp.y == newY && lp.width == side && lp.height == side) return
         lp.x = newX
         lp.y = newY
+        lp.width = side
+        lp.height = side
         try {
             windowManager.updateViewLayout(v, lp)
         } catch (t: Throwable) {
@@ -489,6 +497,7 @@ class OtypeoImeService : InputMethodService() {
             .putInt(Prefs.KEY_SENSITIVITY, c.sensitivity)
             .putBoolean(Prefs.KEY_VIBRATE, c.vibrateEnabled)
             .putInt(Prefs.KEY_PREVIEW_OPACITY, Math.round(c.previewOpacity * 100f))
+            .putBoolean(Prefs.KEY_LARGE_TEXT, c.largeText)
             .apply()
     }
 
@@ -502,12 +511,14 @@ class OtypeoImeService : InputMethodService() {
                 Prefs.KEY_PREVIEW_OPACITY,
                 Math.round(RingController.DEFAULT_PREVIEW_OPACITY * 100f),
             ) / 100f,
+            newLargeText = prefs.getBoolean(Prefs.KEY_LARGE_TEXT, false),
         )
     }
 
     private fun applyPrefsToController() {
         refreshControllerFromPrefs()
         keyboard?.invalidate()
+        positionOverlay()
     }
 
     // ------------------------------------------------------------------ dictionary

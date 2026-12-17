@@ -29,6 +29,7 @@ enum class RingAction {
     TOGGLE_VIBRATE,
     PREVIEW_LESS,
     PREVIEW_MORE,
+    TOGGLE_LARGE_TEXT,
     HIDE,
 }
 
@@ -172,6 +173,7 @@ class RingController(
     sensitivity: Int = 2,
     vibrate: Boolean = true,
     previewOpacity: Float = DEFAULT_PREVIEW_OPACITY,
+    largeText: Boolean = false,
 ) {
     var page: Page = Page.LETTERS
         private set
@@ -188,6 +190,10 @@ class RingController(
 
     /** Alpha (0.1..0.9) of the translucent current-letter preview bubble in the inner ring. */
     var previewOpacity: Float = previewOpacity.coerceIn(MIN_PREVIEW_OPACITY, MAX_PREVIEW_OPACITY)
+        private set
+
+    /** Larger ring + larger labels and preview text for presbyopia-friendly use. */
+    var largeText: Boolean = largeText
         private set
 
     var composing: String = ""
@@ -249,11 +255,13 @@ class RingController(
         newSensitivity: Int,
         vibrate: Boolean,
         newPreviewOpacity: Float = previewOpacity,
+        newLargeText: Boolean = largeText,
     ) {
         chineseEnabled = chinese
         sensitivity = newSensitivity.coerceIn(1, 3)
         vibrateEnabled = vibrate
         previewOpacity = newPreviewOpacity.coerceIn(MIN_PREVIEW_OPACITY, MAX_PREVIEW_OPACITY)
+        largeText = newLargeText
         if (composing.isNotEmpty() && !chineseEnabled) clearComposition()
     }
 
@@ -373,6 +381,8 @@ class RingController(
             RingAction.PREVIEW_LESS -> previewOpacity = (previewOpacity - PREVIEW_OPACITY_STEP).coerceAtLeast(MIN_PREVIEW_OPACITY)
 
             RingAction.PREVIEW_MORE -> previewOpacity = (previewOpacity + PREVIEW_OPACITY_STEP).coerceAtMost(MAX_PREVIEW_OPACITY)
+
+            RingAction.TOGGLE_LARGE_TEXT -> largeText = !largeText
 
             RingAction.HIDE -> commands.add(Command.Hide)
         }
@@ -546,6 +556,7 @@ class RingController(
             RingItem("变淡", RingAction.PREVIEW_LESS, functionKey = true),
             RingItem("变浓", RingAction.PREVIEW_MORE, functionKey = true),
             RingItem(if (vibrateEnabled) "震动开" else "震动关", RingAction.TOGGLE_VIBRATE, functionKey = true),
+            RingItem(if (largeText) "大字开" else "大字关", RingAction.TOGGLE_LARGE_TEXT, functionKey = true),
             RingItem("隐藏", RingAction.HIDE, functionKey = true),
             RingItem("返回", RingAction.BACK_TO_LETTERS, functionKey = true),
         )

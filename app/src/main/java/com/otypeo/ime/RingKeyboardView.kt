@@ -736,7 +736,7 @@ class RingKeyboardView(context: Context) : View(context) {
         // because in overlay mode the window is only a square around the ring.
         val metrics = resources.displayMetrics
         val unit = min(metrics.widthPixels, metrics.heightPixels).toFloat()
-        outerR = outerRingRadiusPx(unit, density)
+        outerR = outerRingRadiusPx(unit, density, controller.largeText)
         innerR = outerR * INNER_RATIO
         centerR = innerR - innerBaseBubbleRadius() * INNER_MAX_SCALE - dp(2.5f)
 
@@ -931,21 +931,26 @@ class RingKeyboardView(context: Context) : View(context) {
         val bigR = letterBigBubbleRadius()
         val smallR = bigR * WINDOW_NEIGHBOR2_FRAC
 
-        // Hidden slots: compact semi-transparent yellow labels on the same orbit.
-        val hiddenTextSize = min(dp(11f), outerR * 0.132f)
-        val hiddenTextColor = withAlpha(COLOR_ACCENT, 0xAA)
-        val hiddenMaxWidth = dp(13.5f)
+        // Hidden slots: compact high-contrast yellow labels on the same orbit.
+        val labelScale = if (controller.largeText) 1.22f else 1f
+        val hiddenTextSize = min(dp(13f) * labelScale, outerR * 0.145f * labelScale)
+        val hiddenTextColor = withAlpha(COLOR_ACCENT, 0xE6)
+        val hiddenMaxWidth = outerR * 0.195f
         for (u in 3 until n - 2) {
             val i = RingMath.floorModIndex(sel + u, n)
             val a = Math.toRadians(baseAngle + offset[u])
+            val label = items[i].label
+            // Multi-char function labels (123 / Aa / !#) sit in the same tight orbit
+            // as single letters, so scale them down a little to avoid touching neighbours.
+            val sizePx = if (label.length > 1) hiddenTextSize * 0.64f else hiddenTextSize
             drawTextCentered(
                 canvas = canvas,
-                text = items[i].label,
+                text = label,
                 x = cx + outerR * cos(a).toFloat(),
                 centerY = cy + outerR * sin(a).toFloat(),
-                sizePx = hiddenTextSize,
+                sizePx = sizePx,
                 color = hiddenTextColor,
-                bold = false,
+                bold = true,
                 maxWidth = hiddenMaxWidth,
             )
         }
@@ -1112,6 +1117,7 @@ class RingKeyboardView(context: Context) : View(context) {
         val hintY = cy + centerR * 0.44f
         val hintMaxW = centerR * 1.72f
         val hintSize = min(dp(8.5f), centerR * 0.19f)
+        val centerTextScale = if (controller.largeText) 1.18f else 1f
 
         when (controller.page) {
             Page.LETTERS -> {
@@ -1124,12 +1130,12 @@ class RingKeyboardView(context: Context) : View(context) {
                     val display = controller.composing
                     val pages = controller.innerPageCount
                     if (controller.candidates.isEmpty()) {
-                        val size = min(dp(22f), centerR * 1.5f / max(1, display.length))
+                        val size = min(dp(22f) * centerTextScale, centerR * 1.5f / max(1, display.length))
                         drawTextCentered(canvas, display, cx, mainY, size, COLOR_ACCENT, bold = true, maxWidth = hintMaxW)
                         drawTextCentered(canvas, "无候选 · B 删除", cx, hintY, hintSize, COLOR_WARN, bold = false, maxWidth = hintMaxW)
                     } else if (pages > 1) {
                         // Paged candidates: pinyin on top, page badge + flip hints below.
-                        val size = min(dp(19f), centerR * 1.35f / max(1, display.length))
+                        val size = min(dp(19f) * centerTextScale, centerR * 1.35f / max(1, display.length))
                         drawTextCentered(
                             canvas, display, cx, cy - centerR * 0.36f, size, COLOR_ACCENT, bold = true, maxWidth = hintMaxW,
                         )
@@ -1143,7 +1149,7 @@ class RingKeyboardView(context: Context) : View(context) {
                             hintSize, COLOR_MUTED, bold = false, maxWidth = centerR * 1.86f,
                         )
                     } else {
-                        val size = min(dp(22f), centerR * 1.5f / max(1, display.length))
+                        val size = min(dp(22f) * centerTextScale, centerR * 1.5f / max(1, display.length))
                         drawTextCentered(canvas, display, cx, mainY, size, COLOR_ACCENT, bold = true, maxWidth = hintMaxW)
                         drawTextCentered(canvas, "右摇杆选字 · 按下确认", cx, hintY, hintSize, COLOR_MUTED, bold = false, maxWidth = hintMaxW)
                     }
@@ -1203,9 +1209,10 @@ class RingKeyboardView(context: Context) : View(context) {
         // finger is lifted (selection confirmed or touch cancelled).
         val slidingLetters = touchActive && !touchInner && controller.page == Page.LETTERS
         val letterY = cy - r * if (slidingLetters) 0.18f else 0.10f
+        val letterScale = if (controller.largeText) 1.18f else 1f
         drawTextCentered(
             canvas, item.label, cx, letterY,
-            min(dp(30f), r * 1.0f), withAlpha(COLOR_TEXT, textAlpha), bold = true, maxWidth = r * 1.42f,
+            min(dp(30f) * letterScale, r * 1.0f), withAlpha(COLOR_TEXT, textAlpha), bold = true, maxWidth = r * 1.42f,
         )
         if (slidingLetters) {
             val labelWidth = min(textPaint.measureText(item.label), r * 0.92f)
@@ -1258,9 +1265,11 @@ class RingKeyboardView(context: Context) : View(context) {
     companion object {
         // ---- shared ring geometry (also used by OtypeoImeService to size/locate the overlay) ----
         /** Outer ring (bubble orbit) radius as a fraction of the shorter screen side. */
-        const val OUTER_RADIUS_FRACTION = 0.19f
+        const val OUTER_RADIUS_FRACTION = 0.22f
         /** Upper bound for the outer ring radius, in dp. */
-        const val OUTER_RADIUS_MAX_DP = 76f
+        const val OUTER_RADIUS_MAX_DP = 88f
+        /** Extra scale applied to the ring in large-text mode. */
+        const val LARGE_TEXT_RADIUS_SCALE = 1.14f
         /** Inner candidate ring radius relative to the outer ring. */
         const val INNER_RATIO = 0.62f
         /** Extra half-size around the outer ring that the overlay window must cover (dp). */
@@ -1284,8 +1293,10 @@ class RingKeyboardView(context: Context) : View(context) {
         /** Slot hysteresis (fraction of one slot) while dragging a finger around the ring. */
         const val TOUCH_MARGIN = 0.04f
 
-        fun outerRingRadiusPx(minScreenPx: Float, density: Float): Float =
-            min(minScreenPx * OUTER_RADIUS_FRACTION, OUTER_RADIUS_MAX_DP * density)
+        fun outerRingRadiusPx(minScreenPx: Float, density: Float, largeText: Boolean = false): Float {
+            val base = min(minScreenPx * OUTER_RADIUS_FRACTION, OUTER_RADIUS_MAX_DP * density)
+            return if (largeText) base * LARGE_TEXT_RADIUS_SCALE else base
+        }
 
         fun ringExtentPx(density: Float): Float = RING_EXTENT_DP * density
 

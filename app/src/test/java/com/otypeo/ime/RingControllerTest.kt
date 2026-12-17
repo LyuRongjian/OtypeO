@@ -227,7 +227,7 @@ class RingControllerTest {
         c.selectOuter(29) // gear
         c.pressOuter()
         assertEquals(Page.MENU, c.page)
-        assertEquals(8, c.items.size)
+        assertEquals(9, c.items.size)
 
         c.selectOuter(0)
         c.pressOuter()
@@ -260,10 +260,15 @@ class RingControllerTest {
         c.pressOuter()
         assertFalse(c.vibrateEnabled)
 
-        c.selectOuter(6) // hide
+        c.selectOuter(6) // large text toggle
+        assertFalse(c.largeText)
+        c.pressOuter()
+        assertTrue(c.largeText)
+
+        c.selectOuter(7) // hide
         assertEquals(listOf(Command.Hide), c.pressOuter())
 
-        c.selectOuter(7) // back
+        c.selectOuter(8) // back
         c.pressOuter()
         assertEquals(Page.LETTERS, c.page)
     }
